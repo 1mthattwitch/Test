@@ -1,5 +1,6 @@
 """SQLite cache of per-image features, keyed by (path, mtime, size)."""
 import json
+import os
 import sqlite3
 import threading
 
@@ -33,9 +34,13 @@ class Store:
 
     def under(self, folder: str):
         """All cached (path, features) under a folder prefix."""
-        like = folder.rstrip("/\\") + "%"
+        prefix = folder.rstrip("/\\") + os.sep
+        # range scan on the exact prefix: '_' and '%' in folder names must not act as wildcards,
+        # and /pics must not match /pics2.
+        hi = prefix[:-1] + chr(ord(prefix[-1]) + 1)
         with self.lock:
-            rows = self.db.execute("SELECT path,features FROM images WHERE path LIKE ?", (like,)).fetchall()
+            rows = self.db.execute(
+                "SELECT path,features FROM images WHERE path >= ? AND path < ?", (prefix, hi)).fetchall()
         for p, f in rows:
             if f:
                 yield p, PhotoFeatures.from_dict(json.loads(f))

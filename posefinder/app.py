@@ -46,7 +46,8 @@ def vlm_client(model=None):
 
 def allow(path: str) -> str:
     p = str(Path(path).resolve())
-    if not any(p == r or p.startswith(r + os.sep) for r in allowed_roots):
+    n = os.path.normcase(p)
+    if not any(n == os.path.normcase(r) or n.startswith(os.path.normcase(r) + os.sep) for r in allowed_roots):
         raise HTTPException(403, "Path is outside the folders you selected")
     return p
 
@@ -94,11 +95,13 @@ async def set_reference(file: UploadFile = File(...)):
 
 @app.post("/api/index")
 def index(req: FolderReq):
+    resolved = []
     for f in req.folders:
         if not Path(f).is_dir():
             raise HTTPException(400, f"Not a folder: {f}")
-        allowed_roots.add(str(Path(f).resolve()))
-    j = scanner.start(req.folders)
+        resolved.append(str(Path(f).resolve()))  # same form search() uses, so cached paths always match
+        allowed_roots.add(resolved[-1])
+    j = scanner.start(resolved)
     return {"total": j.total, "running": j.running}
 
 
@@ -151,7 +154,7 @@ def search(req: SearchReq):
     for path, ft, origin in pool:
         m = best_match(ft, c)
         if m and m.score >= req.min_score:
-            face = max(ft.faces, key=lambda x: x.face_px)
+            face = ft.faces[m.face_index]
             results.append({"path": path, "origin": origin, "score": m.score, "geo_score": m.score, "mirrored": m.mirrored,
                             "detail": m.detail, "width": ft.width, "height": ft.height, "face_px": face.face_px,
                             "yaw": face.yaw, "pitch": face.pitch, "roll": face.roll, "gaze_yaw": face.gaze_yaw})

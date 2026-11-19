@@ -39,7 +39,7 @@ Newer models appear regularly; any Ollama vision model should work.
 `pip install insightface onnxruntime`, then tick "Same person only" (compares the reference face with the shortlist).
 
 ## Accuracy
-Head pose is typically within a few degrees on clear faces. Gaze is approximate (5-10 degrees) and fails with sunglasses or closed eyes. Body angle is a shoulder-line proxy and is noisy when shoulders are cropped. Profile views and heavy occlusion can fail face detection.
+Head pose is typically within a few degrees on clear faces. Gaze is approximate (5-10 degrees) and fails with sunglasses or closed eyes. Body angle is a shoulder-line estimate from a single photo and is rough (measured errors of 10-20 degrees on frontal shots); shoulder tilt is more reliable than body turn, so give body a low weight. Profile views and heavy occlusion can fail face detection.
 
 ## Tests
-`pip install pytest httpx` then `pytest`. The end-to-end test needs a sample face image (set `POSEFINDER_SAMPLE`). `run.bat` has not been tested on Windows.
+`pip install pytest httpx` then `pytest`. The real-photo tests are skipped unless `POSEFINDER_SAMPLES` points to a folder of face photos (not included; they are third-party images). `node tests/ui_smoke.js <folder> <reference.jpg> <shot-dir>` runs a headless-browser check against a running server (needs Playwright). `run.bat` has not been tested on Windows.

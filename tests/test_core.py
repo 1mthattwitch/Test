@@ -117,3 +117,24 @@ def test_vlm_parse_and_blend():
     assert parse_judgement('{"match_score": 99}')["match_score"] == 1.0
     assert blend(0.5, None, 0.9) == 0.5
     assert abs(blend(0.2, 1.0, 0.5) - 0.6) < 1e-9
+
+
+def test_store_under_is_exact_prefix_not_wildcard(tmp_path):
+    import os
+    s = Store(tmp_path / "t.sqlite")
+    f = feats(face(1))
+    base = os.sep + "pics"
+    for p in (base + os.sep + "a.jpg", base + os.sep + "sub" + os.sep + "b.jpg",
+              base + "2" + os.sep + "c.jpg",            # sibling folder sharing the prefix
+              os.sep + "pXcs" + os.sep + "d.jpg",       # '_'/'%' must not behave as wildcards
+              os.sep + "p_cs" + os.sep + "e.jpg"):
+        s.put(p, 1.0, 1, f)
+    assert sorted(os.path.basename(p) for p, _ in s.under(base)) == ["a.jpg", "b.jpg"]
+    assert [os.path.basename(p) for p, _ in s.under(os.sep + "p_cs")] == ["e.jpg"]
+    assert [os.path.basename(p) for p, _ in s.under(os.sep + "p%cs")] == []
+
+
+def test_match_reports_which_face_matched():
+    c = Criteria(yaw=0, pitch=0, roll=0, allow_mirror=False)
+    m = best_match(feats(face(60, px=400), face(1, px=250)), c)
+    assert m.face_index == 1  # the smaller, better-matching face, not the largest one

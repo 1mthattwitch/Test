@@ -53,7 +53,7 @@ class Detector:
         )
         self.pose = vision.PoseLandmarker.create_from_options(
             vision.PoseLandmarkerOptions(
-                base_options=BaseOptions(model_asset_path=models.path("pose_landmarker_lite.task")),
+                base_options=BaseOptions(model_asset_path=models.path("pose_landmarker_full.task")),
                 num_poses=1,
             )
         )
@@ -68,26 +68,9 @@ class Detector:
             fres = self.face.detect(mp_img)
             pres = self.pose.detect(mp_img)
 
-        faces = []
-        for i, lm in enumerate(fres.face_landmarks):
-            pts = np.array([[p.x * w, p.y * h, p.z * w] for p in lm])
-            yaw, pitch, roll = euler_from_matrix(fres.facial_transformation_matrixes[i])
-            gh, gv = self._eye_offset(pts)
-            x0, y0 = pts[:, 0].min(), pts[:, 1].min()
-            x1, y1 = pts[:, 0].max(), pts[:, 1].max()
-            crop = cv2.cvtColor(small[max(0, int(y0)):int(y1), max(0, int(x0)):int(x1)], cv2.COLOR_RGB2GRAY)
-            blur = float(cv2.Laplacian(crop, cv2.CV_64F).var()) if crop.size else 0.0
-            faces.append(
-                Face(
-                    yaw=yaw, pitch=pitch, roll=roll,
-                    # gaze = where the eyes point relative to the camera = head turn + eye-in-socket
-                    gaze_yaw=yaw + gh * GAZE_H_DEG,
-                    gaze_pitch=pitch + gv * GAZE_V_DEG,
-                    bbox=[x0 / scale, y0 / scale, (x1 - x0) / scale, (y1 - y0) / scale],
-                    face_px=int((x1 - x0) / scale),
-                    blur=blur,
-                )
-            )
+        faces = self._extract_faces(fres, small, 0, 0, scale)
+        if not faces:
+            faces = self._tiled_faces(small, scale)
         faces.sort(key=lambda f: -f.face_px)
 
         body = None
@@ -103,6 +86,53 @@ class Detector:
                 broll = math.degrees(math.atan2((l.y - r.y) * h, -(l.x - r.x) * w))
             body = Body(yaw=byaw, roll=broll, visible=float(vis))
         return PhotoFeatures(width=w0, height=h0, faces=faces, body=body)
+
+
+    def _extract_faces(self, fres, img, ox, oy, scale):
+        """Convert a FaceLandmarker result on `img` (a crop starting at ox,oy of the working image) to Face objects
+        in original-image pixel coordinates."""
+        h, w = img.shape[:2]
+        faces = []
+        for i, lm in enumerate(fres.face_landmarks):
+            pts = np.array([[p.x * w, p.y * h, p.z * w] for p in lm])
+            yaw, pitch, roll = euler_from_matrix(fres.facial_transformation_matrixes[i])
+            gh, gv = self._eye_offset(pts)
+            x0, y0 = pts[:, 0].min(), pts[:, 1].min()
+            x1, y1 = pts[:, 0].max(), pts[:, 1].max()
+            crop = cv2.cvtColor(img[max(0, int(y0)):int(y1), max(0, int(x0)):int(x1)], cv2.COLOR_RGB2GRAY)
+            blur = float(cv2.Laplacian(crop, cv2.CV_64F).var()) if crop.size else 0.0
+            faces.append(
+                Face(
+                    yaw=yaw, pitch=pitch, roll=roll,
+                    # gaze = where the eyes point relative to the camera = head turn + eye-in-socket
+                    gaze_yaw=yaw + gh * GAZE_H_DEG,
+                    gaze_pitch=pitch + gv * GAZE_V_DEG,
+                    bbox=[(x0 + ox) / scale, (y0 + oy) / scale, (x1 - x0) / scale, (y1 - y0) / scale],
+                    face_px=int((x1 - x0) / scale),
+                    blur=blur,
+                )
+            )
+        return faces
+
+    def _tiled_faces(self, small, scale):
+        """Fallback for group/wide shots where the full-frame pass finds nothing: scan overlapping tiles."""
+        h, w = small.shape[:2]
+        found = []
+        for y0 in (0, h // 3):
+            for x0 in (0, w // 3, 2 * w // 3):
+                tile = np.ascontiguousarray(small[y0:y0 + 2 * h // 3, x0:x0 + w // 2])
+                if min(tile.shape[:2]) < 64:
+                    continue
+                with self._lock:
+                    res = self.face.detect(self.mp.Image(image_format=self.mp.ImageFormat.SRGB, data=tile))
+                found += self._extract_faces(res, tile, x0, y0, scale)
+        # drop duplicates from overlapping tiles (keep the larger of two heavily overlapping boxes)
+        found.sort(key=lambda f: -f.face_px)
+        kept = []
+        for f in found:
+            if not any(_iou(f.bbox, k.bbox) > 0.3 for k in kept):
+                kept.append(f)
+        return kept
 
     @staticmethod
     def _eye_offset(pts):
@@ -122,6 +152,16 @@ class Detector:
             half_h = abs(pts[low][1] - pts[up][1]) / 2 + 1e-6
             vs.append(float((lid_mid_y - pts[iris][1]) / max(half_h, half_w * 0.35)))
         return float(np.clip(np.mean(hs), -1, 1)), float(np.clip(np.mean(vs), -1, 1))
+
+
+
+def _iou(a, b):
+    ax, ay, aw, ah = a
+    bx, by, bw, bh = b
+    ix = max(0.0, min(ax + aw, bx + bw) - max(ax, bx))
+    iy = max(0.0, min(ay + ah, by + bh) - max(ay, by))
+    inter = ix * iy
+    return inter / (aw * ah + bw * bh - inter + 1e-9)
 
 
 _detector = None

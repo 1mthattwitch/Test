@@ -29,6 +29,7 @@ class Match:
     score: float  # 0..1, higher = closer
     mirrored: bool
     detail: dict = field(default_factory=dict)
+    face_index: int = 0
 
 
 def _component(vals, targets, tol):
@@ -63,7 +64,7 @@ def _score_one(face, body, c: Criteria, mirror: bool):
 def best_match(features, c: Criteria) -> Match | None:
     """Best (face, mirror) pairing for one photo, or None if no usable face."""
     best = None
-    for face in features.faces:
+    for idx, face in enumerate(features.faces):
         if face.face_px < c.min_face_px or face.blur < c.min_sharpness:
             continue
         for mirror in ((False, True) if c.allow_mirror else (False,)):
@@ -73,7 +74,7 @@ def best_match(features, c: Criteria) -> Match | None:
             # tiny preference for un-mirrored results on near ties
             adj = s - (0.01 if mirror else 0.0)
             if best is None or adj > best[0]:
-                best = (adj, s, mirror, detail)
+                best = (adj, s, mirror, detail, idx)
     if best is None:
         return None
-    return Match(score=best[1], mirrored=best[2], detail=best[3])
+    return Match(score=best[1], mirrored=best[2], detail=best[3], face_index=best[4])
