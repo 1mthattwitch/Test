@@ -1,0 +1,51 @@
+"""SQLite cache of per-image features, keyed by (path, mtime, size)."""
+import json
+import sqlite3
+import threading
+
+from ..analysis.features import PhotoFeatures
+from ..paths import DATA
+
+
+class Store:
+    def __init__(self, db_path=None):
+        self.db = sqlite3.connect(str(db_path or DATA / "index.sqlite"), check_same_thread=False)
+        self.lock = threading.Lock()
+        self.db.executescript(
+            """CREATE TABLE IF NOT EXISTS images(
+                 path TEXT PRIMARY KEY, mtime REAL, size INTEGER, features TEXT, caption TEXT);
+               CREATE TABLE IF NOT EXISTS captions(
+                 path TEXT, model TEXT, text TEXT, PRIMARY KEY(path, model));"""
+        )
+
+    def get(self, path, mtime, size):
+        with self.lock:
+            row = self.db.execute("SELECT mtime,size,features FROM images WHERE path=?", (path,)).fetchone()
+        if row and abs(row[0] - mtime) < 1e-6 and row[1] == size and row[2]:
+            return PhotoFeatures.from_dict(json.loads(row[2]))
+        return None
+
+    def put(self, path, mtime, size, feats: PhotoFeatures | None):
+        blob = json.dumps(feats.to_dict()) if feats else json.dumps({"width": 0, "height": 0, "faces": [], "body": None})
+        with self.lock:
+            self.db.execute("REPLACE INTO images(path,mtime,size,features) VALUES(?,?,?,?)", (path, mtime, size, blob))
+            self.db.commit()
+
+    def under(self, folder: str):
+        """All cached (path, features) under a folder prefix."""
+        like = folder.rstrip("/\\") + "%"
+        with self.lock:
+            rows = self.db.execute("SELECT path,features FROM images WHERE path LIKE ?", (like,)).fetchall()
+        for p, f in rows:
+            if f:
+                yield p, PhotoFeatures.from_dict(json.loads(f))
+
+    def get_caption(self, path, model):
+        with self.lock:
+            r = self.db.execute("SELECT text FROM captions WHERE path=? AND model=?", (path, model)).fetchone()
+        return r[0] if r else None
+
+    def put_caption(self, path, model, text):
+        with self.lock:
+            self.db.execute("REPLACE INTO captions VALUES(?,?,?)", (path, model, text))
+            self.db.commit()

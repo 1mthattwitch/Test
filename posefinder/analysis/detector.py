@@ -1,0 +1,136 @@
+"""MediaPipe-based head pose, gaze and body orientation. Fully offline once models exist."""
+import math
+import threading
+
+import cv2
+import numpy as np
+
+from . import models
+from .features import Body, Face, PhotoFeatures
+from .geometry import euler_from_matrix
+
+MAX_SIDE = 1280
+
+# Face mesh indices (MediaPipe 478-point mesh with iris)
+R_EYE = (33, 133, 159, 145, 468)   # outer, inner, upper, lower, iris centre (person's right eye)
+L_EYE = (263, 362, 386, 374, 473)  # outer, inner, upper, lower, iris centre (person's left eye)
+GAZE_H_DEG = 35.0  # approx. eye-in-socket range
+GAZE_V_DEG = 25.0
+
+
+def load_image(path_or_bytes):
+    """Return RGB uint8 array (EXIF-rotated)."""
+    from PIL import Image, ImageOps
+
+    try:
+        import pillow_heif
+
+        pillow_heif.register_heif_opener()
+    except Exception:
+        pass
+    import io
+
+    src = io.BytesIO(path_or_bytes) if isinstance(path_or_bytes, (bytes, bytearray)) else path_or_bytes
+    img = Image.open(src)
+    img = ImageOps.exif_transpose(img).convert("RGB")
+    return np.asarray(img)
+
+
+class Detector:
+    def __init__(self):
+        import mediapipe as mp
+        from mediapipe.tasks.python import BaseOptions, vision
+
+        self.mp = mp
+        self._lock = threading.Lock()
+        self.face = vision.FaceLandmarker.create_from_options(
+            vision.FaceLandmarkerOptions(
+                base_options=BaseOptions(model_asset_path=models.path("face_landmarker.task")),
+                num_faces=6,
+                output_facial_transformation_matrixes=True,
+                min_face_detection_confidence=0.4,
+            )
+        )
+        self.pose = vision.PoseLandmarker.create_from_options(
+            vision.PoseLandmarkerOptions(
+                base_options=BaseOptions(model_asset_path=models.path("pose_landmarker_lite.task")),
+                num_poses=1,
+            )
+        )
+
+    def analyze(self, rgb: np.ndarray) -> PhotoFeatures:
+        h0, w0 = rgb.shape[:2]
+        scale = min(1.0, MAX_SIDE / max(h0, w0))
+        small = cv2.resize(rgb, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA) if scale < 1 else rgb
+        h, w = small.shape[:2]
+        mp_img = self.mp.Image(image_format=self.mp.ImageFormat.SRGB, data=np.ascontiguousarray(small))
+        with self._lock:
+            fres = self.face.detect(mp_img)
+            pres = self.pose.detect(mp_img)
+
+        faces = []
+        for i, lm in enumerate(fres.face_landmarks):
+            pts = np.array([[p.x * w, p.y * h, p.z * w] for p in lm])
+            yaw, pitch, roll = euler_from_matrix(fres.facial_transformation_matrixes[i])
+            gh, gv = self._eye_offset(pts)
+            x0, y0 = pts[:, 0].min(), pts[:, 1].min()
+            x1, y1 = pts[:, 0].max(), pts[:, 1].max()
+            crop = cv2.cvtColor(small[max(0, int(y0)):int(y1), max(0, int(x0)):int(x1)], cv2.COLOR_RGB2GRAY)
+            blur = float(cv2.Laplacian(crop, cv2.CV_64F).var()) if crop.size else 0.0
+            faces.append(
+                Face(
+                    yaw=yaw, pitch=pitch, roll=roll,
+                    # gaze = where the eyes point relative to the camera = head turn + eye-in-socket
+                    gaze_yaw=yaw + gh * GAZE_H_DEG,
+                    gaze_pitch=pitch + gv * GAZE_V_DEG,
+                    bbox=[x0 / scale, y0 / scale, (x1 - x0) / scale, (y1 - y0) / scale],
+                    face_px=int((x1 - x0) / scale),
+                    blur=blur,
+                )
+            )
+        faces.sort(key=lambda f: -f.face_px)
+
+        body = None
+        if pres.pose_landmarks and pres.pose_world_landmarks:
+            l, r = pres.pose_landmarks[0][11], pres.pose_landmarks[0][12]
+            wl, wr = pres.pose_world_landmarks[0][11], pres.pose_world_landmarks[0][12]
+            vis = min(l.visibility, r.visibility)
+            # Person's left shoulder (11) appears on image right when facing camera.
+            dx, dz = wl.x - wr.x, wl.z - wr.z
+            byaw = -math.degrees(math.atan2(dz, abs(dx) + 1e-6)) if dx != 0 else 0.0
+            broll = math.degrees(math.atan2(-(l.y - r.y) * h, (l.x - r.x) * w))
+            if (l.x - r.x) < 0:  # subject facing away / swapped
+                broll = math.degrees(math.atan2((l.y - r.y) * h, -(l.x - r.x) * w))
+            body = Body(yaw=byaw, roll=broll, visible=float(vis))
+        return PhotoFeatures(width=w0, height=h0, faces=faces, body=body)
+
+    @staticmethod
+    def _eye_offset(pts):
+        """Normalised iris offset: horizontal (+ = toward image right), vertical (+ = up)."""
+        hs, vs = [], []
+        for outer, inner, up, low, iris in (R_EYE, L_EYE):
+            if iris >= len(pts):
+                return 0.0, 0.0
+            a, b = pts[outer][:2], pts[inner][:2]
+            centre = (a + b) / 2
+            half_w = np.linalg.norm(a - b) / 2 + 1e-6
+            axis = (b - a) / (2 * half_w)  # unit vector outer->inner
+            if a[0] > b[0]:
+                axis = -axis  # make axis point to image-right
+            hs.append(float(np.dot(pts[iris][:2] - centre, axis) / half_w))
+            lid_mid_y = (pts[up][1] + pts[low][1]) / 2
+            half_h = abs(pts[low][1] - pts[up][1]) / 2 + 1e-6
+            vs.append(float((lid_mid_y - pts[iris][1]) / max(half_h, half_w * 0.35)))
+        return float(np.clip(np.mean(hs), -1, 1)), float(np.clip(np.mean(vs), -1, 1))
+
+
+_detector = None
+_dlock = threading.Lock()
+
+
+def get_detector() -> Detector:
+    global _detector
+    with _dlock:
+        if _detector is None:
+            _detector = Detector()
+        return _detector

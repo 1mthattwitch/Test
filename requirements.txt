@@ -1,0 +1,13 @@
+mediapipe>=0.10.14
+opencv-python-headless
+numpy
+pillow
+pillow-heif
+fastapi
+uvicorn
+python-multipart
+ddgs
+httpx
+# optional: same-person filter
+# insightface
+# onnxruntime

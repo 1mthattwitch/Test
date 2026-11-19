@@ -1,0 +1,17 @@
+# Pose Finder settings. Put secrets (API keys) in config.local.toml instead; it is git-ignored.
+
+# Folders to offer by default (you can also add folders in the UI).
+folders = []
+
+[server]
+host = "127.0.0.1"   # keep local-only
+port = 8765
+
+[google]             # optional: Google Programmable Search (free ~100 queries/day)
+api_key = ""
+cx = ""
+
+[vlm]                # optional: local vision-language model
+api = "ollama"       # "ollama" or "openai" (LM Studio / llama.cpp server)
+base_url = "http://localhost:11434"
+model = ""           # e.g. "qwen2.5vl:7b"
