@@ -6,6 +6,8 @@ from .base import Candidate, ImageSource
 
 class GoogleCSE(ImageSource):
     name = "google"
+    label = "Google (needs API key)"
+    needs_key = True
 
     def __init__(self, api_key="", cx=""):
         self.api_key, self.cx = api_key, cx
@@ -28,7 +30,8 @@ class GoogleCSE(ImageSource):
             items = r.json().get("items", [])
             for it in items:
                 out.append(Candidate(url=it["link"], thumb=it.get("image", {}).get("thumbnailLink"),
-                                     title=it.get("title", ""), source="google"))
+                                     title=it.get("title", ""), source="google",
+                                     page=it.get("image", {}).get("contextLink", "")))
             if not items or len(out) >= n:
                 break
         return out

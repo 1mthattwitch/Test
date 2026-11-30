@@ -19,3 +19,6 @@ model = ""           # e.g. "qwen2.5vl:7b"
 [models]             # where your downloaded AI models live (e.g. an L: drive). Empty = auto-detect drives on Windows.
 roots = []           # e.g. ["L:\\"]  (use double backslashes)
 llama_server = ""    # optional full path to llama-server.exe for running loose .gguf vision models
+
+[update]             # which GitHub branch run.bat follows. Leave as "main" unless told otherwise.
+branch = "main"

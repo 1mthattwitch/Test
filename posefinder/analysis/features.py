@@ -1,6 +1,6 @@
 from dataclasses import asdict, dataclass, field
 
-ANALYSIS_VERSION = 3  # bump when angle estimation changes: cached results with another version are re-analysed
+ANALYSIS_VERSION = 4  # bump when angle estimation changes: cached results with another version are re-analysed
 
 
 @dataclass
@@ -16,6 +16,9 @@ class Face:
     embedding: list | None = None
     yaw_matrix: float = 0.0   # MediaPipe's own yaw (kept for diagnostics; it under-reports turned faces)
     reliability: float = 1.0  # 0..1, lower for small faces whose angles are noisy
+    eyes: list | None = None   # [[x, y], [x, y]] eye centres, image-left eye first, original-image pixels (for alignment)
+    nose: list | None = None
+    mouth: list | None = None
     approx: bool = False  # True when estimated from body-pose landmarks (profile view), not a face mesh
 
 

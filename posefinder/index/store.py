@@ -16,6 +16,7 @@ class Store:
             """CREATE TABLE IF NOT EXISTS images(
                  path TEXT PRIMARY KEY, mtime REAL, size INTEGER, features TEXT, caption TEXT);
                CREATE TABLE IF NOT EXISTS overrides(path TEXT PRIMARY KEY, pose TEXT);
+               CREATE TABLE IF NOT EXISTS recipes(path TEXT PRIMARY KEY, recipe TEXT);
                CREATE TABLE IF NOT EXISTS captions(
                  path TEXT, model TEXT, text TEXT, PRIMARY KEY(path, model));"""
         )
@@ -70,4 +71,19 @@ class Store:
     def clear_override(self, path):
         with self.lock:
             self.db.execute("DELETE FROM overrides WHERE path=?", (path,))
+            self.db.commit()
+
+    def get_recipe(self, path):
+        with self.lock:
+            r = self.db.execute("SELECT recipe FROM recipes WHERE path=?", (path,)).fetchone()
+        return json.loads(r[0]) if r else None
+
+    def set_recipe(self, path, recipe):
+        with self.lock:
+            self.db.execute("REPLACE INTO recipes VALUES(?,?)", (path, json.dumps(recipe)))
+            self.db.commit()
+
+    def clear_recipe(self, path):
+        with self.lock:
+            self.db.execute("DELETE FROM recipes WHERE path=?", (path,))
             self.db.commit()

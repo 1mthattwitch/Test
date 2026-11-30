@@ -1,4 +1,5 @@
 import hashlib
+import io
 import os
 import shutil
 import subprocess
@@ -9,7 +10,7 @@ from pathlib import Path
 
 import uvicorn
 from fastapi import FastAPI, File, HTTPException, UploadFile
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from PIL import Image
 from pydantic import BaseModel
@@ -21,12 +22,12 @@ from .analysis.vlm import RECOMMENDED, VLM
 from .analysis.localmodels import LlamaServer
 from .index.scanner import Scanner, analyze_file, list_images
 from .index.store import Store
+from .edit import match as edit_match, pipeline as edit_pipeline
 from .matching.rerank import blend
 from .matching.scorer import Criteria, best_match
 from .paths import CACHE, EXPORTS, ROOT
-from .sources.duckduckgo import DuckDuckGo
-from .sources.fetcher import fetch
-from .sources.google_cse import GoogleCSE
+from .sources import registry
+from .sources.collect import collect
 
 cfg = configmod.load()
 store = Store()
@@ -38,7 +39,7 @@ llama = LlamaServer()
 
 
 def sources():
-    return {"duckduckgo": DuckDuckGo(), "google": GoogleCSE(cfg["google"]["api_key"], cfg["google"]["cx"])}
+    return registry.build(cfg)
 
 
 def vlm_client(model=None):
@@ -81,7 +82,7 @@ def result_row(path, ft, m, origin=""):
     x, y, w, h = face.bbox
     return {"path": path, "origin": origin, "score": m.score, "geo_score": m.score, "mirrored": m.mirrored,
             "detail": m.detail, "width": ft.width, "height": ft.height, "face_px": face.face_px,
-            "approx": face.approx, "reliability": face.reliability, "bbox": [x, y, w, h],
+            "approx": face.approx, "reliability": face.reliability, "face_index": m.face_index, "bbox": [x, y, w, h],
             "yaw": face.yaw, "pitch": face.pitch, "roll": face.roll,
             "gaze_yaw": face.gaze_yaw, "gaze_pitch": face.gaze_pitch,
             "body_yaw": ft.body.yaw if ft.body else None, "body_roll": ft.body.roll if ft.body else None}
@@ -94,7 +95,7 @@ class FolderReq(BaseModel):
 class SearchReq(BaseModel):
     criteria: dict
     folders: list[str] = []
-    use_web: list[str] = []          # "duckduckgo", "google"
+    use_web: list[str] = []          # engine names from the registry, e.g. "duckduckgo", "bing"
     query: str = ""
     web_count: int = 30
     limit: int = 60
@@ -106,7 +107,7 @@ class SearchReq(BaseModel):
 
 @app.get("/api/status")
 def status():
-    src = {k: dict(zip(("available", "reason"), s.available())) for k, s in sources().items()}
+    src = registry.describe(sources())
     v = vlm_client()
     ident = identity.available()
     return {"sources": src, "vlm": {"models": v.models(), "recommended": RECOMMENDED, "default": cfg["vlm"]["model"]},
@@ -165,24 +166,19 @@ def search(req: SearchReq):
         pool += [(p, ft, "folder") for p, ft in cached]
         if n_total > len(cached):
             notes.append(f"{n_total - len(cached)} images in {f} are not indexed yet. Run Index folder first.")
-    srcs = sources()
-    for name in req.use_web:
-        s = srcs.get(name)
-        ok, why = (s.available() if s else (False, "unknown source"))
-        if not ok:
-            notes.append(f"{name}: {why}")
-            continue
-        try:
-            cands = s.search(req.query, req.web_count)
-        except Exception as e:  # noqa: BLE001
-            notes.append(f"{name}: search failed ({type(e).__name__}); are you offline?")
-            continue
-        for cand in cands:
-            local = fetch(cand.url)
-            if local:
+    web_meta = {}
+    if req.use_web:
+        if not req.query.strip():
+            notes.append("Type a web search query to search online.")
+        else:
+            hits, web_notes = collect(sources(), req.use_web, req.query, req.web_count)
+            notes += web_notes
+            for local, cand, engines_found in hits:
                 ft = analyze_file(local, store)
                 if ft:
-                    pool.append((local, ft, name + "|" + cand.url))
+                    pool.append((local, ft, cand.source + "|" + cand.url))
+                    web_meta[local] = {"engine": cand.source, "engines": engines_found, "page": cand.page, "url": cand.url,
+                                       "license": cand.license, "creator": cand.creator, "title": cand.title}
     allowed_roots.add(str(CACHE))
 
     results = []
@@ -192,6 +188,8 @@ def search(req: SearchReq):
         if m and m.score >= req.min_score:
             row = result_row(path, ft, m, origin)
             row["manual"] = manual
+            if path in web_meta:
+                row["web"] = web_meta[path]
             results.append(row)
     results.sort(key=lambda r: -r["score"])
 
@@ -225,6 +223,12 @@ def search(req: SearchReq):
                     r["score"] = blend(r["geo_score"], j["match_score"], float(v.get("weight", 0.5)))
             results.sort(key=lambda r: -r["score"])
     return {"results": results[: req.limit], "notes": notes, "searched": len(pool)}
+
+
+@app.post("/api/engines/test")
+def engines_test():
+    """Probe every search engine once so the user can see which work from their network."""
+    return registry.test_all(sources())
 
 
 class RescoreReq(BaseModel):
@@ -405,6 +409,153 @@ def open_default(req: PathReq):
         subprocess.Popen(["open", p])
     else:
         subprocess.Popen(["xdg-open", p])
+    return {"ok": True}
+
+
+# ---------------------------------------------------------------- photo studio (non-destructive adjustments)
+MAX_OUTPUT_PIXELS = 100_000_000
+_rgb_cache: dict = {}
+
+
+def source_rgb(path: str):
+    """Decoded photo, kept in a tiny cache so dragging a slider does not re-decode a 12 MP file each time."""
+    m = os.stat(path).st_mtime
+    hit = _rgb_cache.get(path)
+    if hit and hit[0] == m:
+        return hit[1]
+    rgb = edit_pipeline.load_rgb(path)
+    if len(_rgb_cache) >= 2:
+        _rgb_cache.pop(next(iter(_rgb_cache)))
+    _rgb_cache[path] = (m, rgb)
+    return rgb
+
+
+def studio_face(path: str, face_index: int = 0):
+    ft = analyze_file(path, store)
+    if not ft or not ft.faces:
+        return None
+    f = ft.faces[min(face_index, len(ft.faces) - 1)]
+    return {"bbox": f.bbox, "eyes": f.eyes, "approx": f.approx}
+
+
+def reference_info():
+    """The uploaded reference photo with its face landmarks, or None."""
+    feats = reference.get("features")
+    if not feats or not feats.faces:
+        return None
+    f = feats.faces[0]
+    return {"rgb": source_rgb(reference["path"]), "bbox": f.bbox, "eyes": f.eyes, "size": (feats.width, feats.height)}
+
+
+class StudioReq(BaseModel):
+    path: str
+    recipe: dict = {}
+    max_side: int | None = None
+    face_index: int = 0
+
+
+def _render(req: StudioReq, max_side=None):
+    path = allow(req.path)
+    src = source_rgb(path)
+    face = studio_face(path, req.face_index)
+    try:
+        _, (ow, oh), _ = edit_pipeline.build_matrix(req.recipe or {}, src.shape[1], src.shape[0], face)
+        if ow * oh > MAX_OUTPUT_PIXELS and not max_side:
+            raise HTTPException(400, f"That output would be {ow}x{oh} pixels; lower the size or upscale factor.")
+        return edit_pipeline.render(src, req.recipe or {}, face, reference_info(), max_side=max_side), path
+    except HTTPException:
+        raise
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(400, f"Could not apply those settings: {e}")
+
+
+@app.post("/api/studio/open")
+def studio_open(req: StudioReq):
+    path = allow(req.path)
+    src = source_rgb(path)
+    ref = reference_info()
+    return {"width": src.shape[1], "height": src.shape[0], "face": studio_face(path, req.face_index),
+            "has_reference": ref is not None, "ref_size": ref["size"] if ref else None,
+            "ref_path": reference.get("path") if ref else None, "recipe": store.get_recipe(path) or {}}
+
+
+@app.post("/api/studio/preview")
+def studio_preview(req: StudioReq):
+    img, _ = _render(req, max_side=req.max_side or 900)
+    buf = io.BytesIO()
+    from PIL import Image
+    im = Image.fromarray(img)
+    if im.mode == "RGBA":
+        im.save(buf, "PNG")
+        return Response(buf.getvalue(), media_type="image/png")
+    im.save(buf, "JPEG", quality=88)
+    return Response(buf.getvalue(), media_type="image/jpeg")
+
+
+class AutoMatchReq(BaseModel):
+    path: str
+    mirrored: bool = False
+    color_strength: float = 0.0
+    face_index: int = 0
+
+
+@app.post("/api/studio/automatch")
+def studio_automatch(req: AutoMatchReq):
+    """Compute the transform that puts this photo's eyes where the reference's eyes are (flipping first if needed)."""
+    path = allow(req.path)
+    ref = reference_info()
+    if not ref or not ref.get("eyes"):
+        raise HTTPException(409, "Upload a reference photo with a visible face first.")
+    face = studio_face(path, req.face_index)
+    if not face or not face.get("eyes") or face.get("approx"):
+        raise HTTPException(409, "No eyes were found in this photo, so it cannot be aligned automatically.")
+    src = source_rgb(path)
+    M = edit_match.align_to_reference(face["eyes"], (src.shape[1], src.shape[0]), ref["eyes"], req.mirrored)
+    recipe = {"align": {"M": M.tolist(), "canvas": list(ref["size"])}, "nudge": {}, "fill": "blur"}
+    if req.color_strength > 0:
+        recipe["color_match"] = {"strength": float(req.color_strength)}
+    scale = float((abs(M[0, 0] * M[1, 1] - M[0, 1] * M[1, 0])) ** 0.5)
+    return {"recipe": recipe, "scale": scale, "mirrored": req.mirrored}
+
+
+@app.post("/api/studio/export")
+def studio_export(req: StudioReq):
+    img, path = _render(req)
+    out = req.recipe.get("output") or {}
+    fmt = "png" if (img.shape[2] == 4 and out.get("format", "png") != "webp") else str(out.get("format", "jpg" if img.shape[2] == 3 else "png")).lower()
+    ext = {"jpeg": "jpg"}.get(fmt, fmt)
+    if ext not in ("png", "jpg", "webp"):
+        raise HTTPException(400, "Format must be png, jpg or webp.")
+    stem = Path(path).stem
+    dest, i = EXPORTS / f"{stem}_adjusted.{ext}", 1
+    while dest.exists():
+        i += 1
+        dest = EXPORTS / f"{stem}_adjusted_{i}.{ext}"
+    edit_pipeline.save(img, str(dest), ext, int(out.get("quality", 95) or 95))
+    allowed_roots.add(str(EXPORTS))
+    store.set_recipe(path, req.recipe or {})
+    return {"path": str(dest), "width": int(img.shape[1]), "height": int(img.shape[0]), "folder": str(EXPORTS)}
+
+
+@app.get("/api/studio/recipe")
+def studio_recipe_get(path: str):
+    return {"recipe": store.get_recipe(allow(path)) or {}}
+
+
+class RecipeReq(BaseModel):
+    path: str
+    recipe: dict
+
+
+@app.post("/api/studio/recipe")
+def studio_recipe_set(req: RecipeReq):
+    store.set_recipe(allow(req.path), req.recipe)
+    return {"ok": True}
+
+
+@app.delete("/api/studio/recipe")
+def studio_recipe_clear(path: str):
+    store.clear_recipe(allow(path))
     return {"ok": True}
 
 

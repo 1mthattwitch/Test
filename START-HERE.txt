@@ -25,6 +25,20 @@ You only do steps 1-3 once. After that, double-click run.bat: it checks GitHub f
 
 4. (Optional) Desktop icon: double-click  Create-Shortcut.bat
 
+WEB SEARCH ENGINES AND THE PHOTO STUDIO
+---------------------------------------
+Under "3. Where to look" tick the web engines you want (DuckDuckGo and Bing are on by default) and type a search; with the
+search box empty only your folders are searched. Press "Test engines" once to see which engines work on your network.
+On any result, press "Adjust" to open the photo studio: straighten, flip, crop (Instagram sizes), colour, and
+"Auto-match to reference", which lines the face up with your reference photo. "Save to exports" writes a new file; your
+original is never changed. "Save + open in app" sends it straight to Photoshop (your default image app).
+
+UPDATES
+-------
+Every time you double-click run.bat it first checks GitHub and installs any new version (it prints what changed).
+Your own settings, indexed folders and exports are never touched. If you edited program files, your copies are saved in
+logs\backup-... before being replaced. No internet or not signed in? It just starts the version you have.
+
 USING THE POSE MODEL
 --------------------
 Drop a reference photo and the 3D mannequin shows the pose we read from it. Drag its head to turn/nod it (Shift = tilt),
