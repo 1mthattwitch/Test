@@ -1,16 +1,22 @@
 @echo off
-REM Pose Finder launcher (Windows). Double-click to run.
+setlocal
+REM Pose Finder launcher (Windows). Double-click to run. It checks GitHub for updates first.
 cd /d "%~dp0"
-where python >nul 2>nul || (echo Python 3.11+ is required. Install it from python.org and tick "Add to PATH". & pause & exit /b 1)
-if not exist .venv (
-  echo First run: creating environment and installing packages...
-  python -m venv .venv || (pause & exit /b 1)
-  call .venv\Scripts\python -m pip install --upgrade pip
-  call .venv\Scripts\python -m pip install -r requirements.txt || (pause & exit /b 1)
+set "PY="
+where py >nul 2>nul && set "PY=py -3"
+if not defined PY where python >nul 2>nul && set "PY=python"
+if not defined PY (
+  echo Python 3.10 or newer was not found.
+  echo Install it with:  winget install Python.Python.3.12   ^(then run this again^)
+  echo or see START-HERE.txt
+  pause
+  exit /b 1
 )
-if "%1"=="--fetch-models" (
-  call .venv\Scripts\python -m posefinder.analysis.models
-  exit /b
+%PY% scripts\bootstrap.py %*
+if errorlevel 1 (
+  echo.
+  echo Something went wrong. Details are in logs\launch.log
+  pause
+  exit /b 1
 )
-call .venv\Scripts\python -m posefinder
-pause
+endlocal

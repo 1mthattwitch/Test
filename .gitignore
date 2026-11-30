@@ -6,3 +6,6 @@ cache/
 data/
 exports/
 config.local.toml
+logs/
+dist/
+.requirements.sha256

@@ -138,3 +138,28 @@ def test_match_reports_which_face_matched():
     c = Criteria(yaw=0, pitch=0, roll=0, allow_mirror=False)
     m = best_match(feats(face(60, px=400), face(1, px=250)), c)
     assert m.face_index == 1  # the smaller, better-matching face, not the largest one
+
+
+def test_coarse_yaw_from_pose():
+    from posefinder.analysis.geometry import coarse_yaw_from_pose as cy
+    # frontal: nose midway between ears
+    assert abs(cy((100, 50, 1), (60, 45, 1), (140, 45, 1))) < 1
+    # turned toward image right: nose displaced right of ear midpoint
+    assert 25 < cy((120, 50, 1), (60, 45, 1), (140, 45, 1)) < 45
+    assert cy((80, 50, 1), (60, 45, 1), (140, 45, 1)) < 0
+    # profile: one ear hidden; nose to the right of the visible ear => facing right
+    assert cy((130, 50, 1), (100, 45, 1), (140, 45, 0.1)) == 80
+    assert cy((70, 50, 1), (100, 45, 1), (140, 45, 0.1)) == -80
+    assert cy((70, 50, 0.1), (100, 45, 1), (140, 45, 1)) is None   # nose not visible
+    assert cy((70, 50, 1), (100, 45, 0.1), (140, 45, 0.1)) is None  # no ear visible
+
+
+def test_approx_face_only_scores_yaw_and_ranks_lower():
+    c = Criteria(yaw=80, pitch=0, roll=0, allow_mirror=False)
+    real = face(80)
+    prof = Face(80, 0, 0, 80, 0, [0, 0, 100, 100], 100, 0, approx=True)
+    a, b = best_match(feats(real), c), best_match(feats(prof), c)
+    assert a.score > 0.99 and abs(b.score - 0.85) < 1e-9
+    # pitch/roll of an approximate face are unknown and must not hurt it
+    c2 = Criteria(yaw=80, pitch=40, roll=30, allow_mirror=False)
+    assert abs(best_match(feats(prof), c2).score - 0.85) < 1e-9

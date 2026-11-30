@@ -26,6 +26,10 @@ function renderFolders() {
 }
 $("addfolder").onclick = () => { const v = $("folder").value.trim().replace(/^"|"$/g, ""); if (v && !folders.includes(v)) folders.push(v); $("folder").value = ""; renderFolders(); };
 renderFolders();
+$("browse").onclick = async () => {
+  try { const r = await post("/api/pick-folder", {}); if (r.folder && !folders.includes(r.folder)) { folders.push(r.folder); renderFolders(); } }
+  catch (e) { alert(e.message); }
+};
 
 // reference upload
 $("drop").onclick = () => $("file").click();
@@ -64,6 +68,29 @@ $("index").onclick = async () => {
 };
 $("cancel").onclick = () => post("/api/index/cancel", {});
 
+// local models (running Ollama + models found on disk)
+const GB = (b) => (b / 2 ** 30).toFixed(1) + " GB";
+async function loadModels() {
+  const sel = $("vlmmodel"); const prev = sel.value; sel.innerHTML = "";
+  const lm = await api("/api/local-models").catch(() => ({ models: [] }));
+  const add = (group, label, val) => { let g = [...sel.querySelectorAll("optgroup")].find((x) => x.label === group); if (!g) { g = document.createElement("optgroup"); g.label = group; sel.append(g); } g.append(new Option(label, JSON.stringify(val))); };
+  const seen = new Set();
+  (lm.models || []).filter((m) => m.kind === "ollama").forEach((m) => { seen.add(m.name); add(m.vision ? "★ Ollama - can see images" : "Ollama - text only (won't work)", `${m.name}  (${GB(m.size_bytes)})`, { source: "ollama", model: m.name, store: m.extra.store }); });
+  (window.runningModels || []).filter((n) => !seen.has(n)).forEach((n) => add("Ollama - running now", n, { source: "ollama", model: n }));
+  (lm.models || []).filter((m) => m.kind === "gguf" && m.vision).forEach((m) => add("★ GGUF with vision (needs llama-server)", `${m.name}  (${GB(m.size_bytes)})`, { source: "gguf", gguf: m.path, mmproj: m.extra.mmproj }));
+  const n = sel.querySelectorAll("option").length;
+  $("vlm").disabled = n === 0;
+  if (!n) $("vlmmsg").textContent = "No vision models found yet. Click Scan drives, or install Ollama and run: ollama pull gemma3:4b";
+  else $("vlmmsg").textContent = "";
+  if (prev) sel.value = prev;
+  $("scanmsg").textContent = lm.finished ? `Scanned ${(lm.roots || []).join(", ")}: ${(lm.models || []).length} items found` + (lm.other_checkpoints ? `, ${lm.other_checkpoints} other checkpoints (not used)` : "") : "Not scanned yet";
+}
+$("scanmodels").onclick = async () => {
+  try { await post("/api/local-models/scan", { roots: [] }); } catch (e) { return alert(e.message); }
+  $("scanmsg").textContent = "Scanning…";
+  const t = setInterval(async () => { const d = await api("/api/local-models"); if (!d.scanning) { clearInterval(t); loadModels(); } }, 1500);
+};
+
 // status
 (async () => {
   try {
@@ -71,13 +98,8 @@ $("cancel").onclick = () => post("/api/index/cancel", {});
     if (!s.sources.google.available) { $("s_google").disabled = true; $("googlemsg").textContent = "(add API key in config.toml)"; }
     if (!s.sources.duckduckgo.available) $("s_ddg").disabled = true;
     if (!s.identity.available) { $("same").disabled = true; $("samemsg").textContent = "(needs insightface)"; }
-    const sel = $("vlmmodel");
-    if (!s.vlm.models.length) {
-      $("vlm").disabled = true;
-      $("vlmmsg").textContent = "No local model server found. Install Ollama, then e.g. `ollama pull qwen2.5vl:7b` (or gemma3:4b / moondream on weaker PCs).";
-    }
-    s.vlm.models.forEach((m) => sel.add(new Option(m, m)));
-    if (s.vlm.default) sel.value = s.vlm.default;
+    window.runningModels = s.vlm.models; window.defaultModel = s.vlm.default;
+    await loadModels();
     s.folders.forEach((f) => !folders.includes(f) && folders.push(f)); renderFolders();
   } catch {}
 })();
@@ -101,7 +123,7 @@ $("go").onclick = async () => {
     const r = await post("/api/search", {
       criteria: criteria(), folders, use_web, query: $("query").value, web_count: +$("webn").value,
       same_person: $("same").checked,
-      vlm: { enabled: $("vlm").checked, model: $("vlmmodel").value, target: $("target").value, weight: +$("vw").value, top_n: +$("vtop").value },
+      vlm: { enabled: $("vlm").checked, ...(($("vlmmodel").value && JSON.parse($("vlmmodel").value)) || {}), target: $("target").value, weight: +$("vw").value, top_n: +$("vtop").value },
     });
     r.notes.forEach((t) => { const p = document.createElement("p"); p.textContent = t; $("notes").append(p); });
     if (!r.results.length) { const p = document.createElement("p"); p.textContent = `No matches among ${r.searched} analysed images.`; $("notes").append(p); }
@@ -117,15 +139,17 @@ function card(r) {
   const low = r.face_px < 200;
   el.innerHTML = `<img loading="lazy" src="/api/thumb?path=${q}">
     <div class="meta"><span class="score">${Math.round(r.score * 100)}% match</span>
-    <span>${r.mirrored ? '<span class="tag">flip in Photoshop</span> ' : ""}${low ? '<span class="tag low">low-res face</span>' : ""}</span>
+    <span>${r.mirrored ? '<span class="tag">flip in Photoshop</span> ' : ""}${r.approx ? '<span class="tag approx">approx. profile</span> ' : ""}${low ? '<span class="tag low">low-res face</span>' : ""}</span>
     <span>yaw ${r.yaw.toFixed(0)}° pitch ${r.pitch.toFixed(0)}° roll ${r.roll.toFixed(0)}°</span>
     <span>${r.width}×${r.height}, face ${r.face_px}px</span>
     ${r.vlm ? `<span class="cap"></span>` : ""}</div>
-    <div class="acts"><button data-a="open">Open</button><button data-a="reveal">Show file</button><button data-a="export">Export</button></div>`;
+    <div class="acts"><button data-a="open">Open</button><button data-a="reveal">Show file</button><button data-a="export">Export</button><button data-a="launch" title="Open in your default app (e.g. Photoshop)">Open in app</button><button data-a="copy">Copy path</button></div>`;
   if (r.vlm) el.querySelector(".cap").textContent = r.vlm.caption || "";
   el.querySelector("img").onclick = () => window.open("/api/image?path=" + q);
   el.querySelector('[data-a=open]').onclick = () => window.open("/api/image?path=" + q);
   el.querySelector('[data-a=reveal]').onclick = () => post("/api/reveal", { path: r.path });
   el.querySelector('[data-a=export]').onclick = async (e) => { const x = await post("/api/export", { paths: [r.path] }); e.target.textContent = "Saved ✓"; e.target.title = x.folder; };
+  el.querySelector('[data-a=launch]').onclick = () => post("/api/open", { path: r.path }).catch((e) => alert(e.message));
+  el.querySelector('[data-a=copy]').onclick = async (e) => { try { await navigator.clipboard.writeText(r.path); e.target.textContent = "Copied ✓"; } catch { prompt("Path", r.path); } };
   $("grid").append(el);
 }

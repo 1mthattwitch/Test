@@ -4,6 +4,9 @@ from dataclasses import dataclass, field
 from ..analysis.geometry import angle_diff
 
 
+APPROX_PENALTY = 0.15  # profile estimates are rougher, so rank them below real face-mesh matches
+
+
 @dataclass
 class Criteria:
     # target values (degrees); None = not set
@@ -44,7 +47,10 @@ def _score_one(face, body, c: Criteria, mirror: bool):
     sgn = -1.0 if mirror else 1.0
     parts, weights, detail = [], [], {}
     if c.w_head > 0:
-        p, d = _component((sgn * face.yaw, face.pitch, sgn * face.roll), (c.yaw, c.pitch, c.roll), c.tolerance)
+        if face.approx:   # profile estimate: only the turn is known
+            p, d = _component((sgn * face.yaw,), (c.yaw,), c.tolerance)
+        else:
+            p, d = _component((sgn * face.yaw, face.pitch, sgn * face.roll), (c.yaw, c.pitch, c.roll), c.tolerance)
         if p is not None:
             parts.append(p); weights.append(c.w_head); detail["head"] = round(sum(x * x for x in d) ** 0.5, 1)
     if c.w_gaze > 0:
@@ -72,9 +78,9 @@ def best_match(features, c: Criteria) -> Match | None:
             if s is None:
                 continue
             # tiny preference for un-mirrored results on near ties
-            adj = s - (0.01 if mirror else 0.0)
+            adj = s - (0.01 if mirror else 0.0) - (APPROX_PENALTY if face.approx else 0.0)
             if best is None or adj > best[0]:
-                best = (adj, s, mirror, detail, idx)
+                best = (adj, s - (APPROX_PENALTY if face.approx else 0.0), mirror, detail, idx)
     if best is None:
         return None
     return Match(score=best[1], mirrored=best[2], detail=best[3], face_index=best[4])

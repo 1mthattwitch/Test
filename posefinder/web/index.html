@@ -6,6 +6,7 @@
 <header><h1>Pose Finder</h1><span class="sub">Find photos where the subject faces the same way</span></header>
 <main>
 <aside>
+<div class="scroll">
   <section>
     <h2>1. Reference</h2>
     <div id="drop" class="drop">Drop a reference photo here<br><small>or click to choose</small><input id="file" type="file" accept="image/*" hidden></div>
@@ -21,7 +22,7 @@
     <label class="crit"><input type="checkbox" id="c_gaze"> Gaze (eyes) <input type="range" id="w_gaze" min="0" max="2" step="0.1" value="1"></label>
     <div class="sl"><span>Gaze yaw</span><input type="range" id="gaze_yaw" min="-90" max="90" value="0"><output id="o_gaze_yaw">0°</output></div>
     <div class="sl"><span>Gaze pitch</span><input type="range" id="gaze_pitch" min="-45" max="45" value="0"><output id="o_gaze_pitch">0°</output></div>
-    <label class="crit"><input type="checkbox" id="c_body"> Body / shoulders <small>(approx.)</small> <input type="range" id="w_body" min="0" max="2" step="0.1" value="1"></label>
+    <label class="crit"><input type="checkbox" id="c_body"> Body / shoulders <small>(approx.)</small> <input type="range" id="w_body" min="0" max="2" step="0.1" value="0.3"></label>
     <div class="sl"><span>Body yaw</span><input type="range" id="body_yaw" min="-90" max="90" value="0"><output id="o_body_yaw">0°</output></div>
     <div class="sl"><span>Shoulder tilt</span><input type="range" id="body_roll" min="-45" max="45" value="0"><output id="o_body_roll">0°</output></div>
     <label class="row"><input type="checkbox" id="mirror" checked> Allow mirrored matches (flip in Photoshop)</label>
@@ -31,7 +32,7 @@
   </section>
   <section>
     <h2>3. Where to look</h2>
-    <div class="row"><input id="folder" placeholder="C:\Users\you\Pictures\Family"><button id="addfolder">Add</button></div>
+    <div class="row"><input id="folder" placeholder="C:\Users\you\Pictures\Family"><button id="addfolder">Add</button><button id="browse" title="Pick a folder">Browse…</button></div>
     <ul id="folders"></ul>
     <div class="row"><button id="index">Index folders</button><button id="cancel" hidden>Cancel</button></div>
     <progress id="prog" hidden></progress><small id="progtxt"></small>
@@ -43,13 +44,15 @@
   <section>
     <h2>4. Local AI (optional)</h2>
     <label class="row"><input type="checkbox" id="vlm"> Re-rank top results with a local model</label>
-    <select id="vlmmodel"></select>
+    <div class="row"><select id="vlmmodel"></select><button id="scanmodels" title="Look for Ollama / GGUF models on your drives">Scan drives</button></div>
+    <small id="scanmsg"></small>
     <input id="target" placeholder="Describe the pose, e.g. 'looking over her left shoulder, chin slightly down'">
     <div class="sl"><span>AI weight</span><input type="range" id="vw" min="0" max="1" step="0.1" value="0.5"><output id="o_vw">0.5</output></div>
     <div class="sl"><span>Top N</span><input type="range" id="vtop" min="5" max="60" step="5" value="20"><output id="o_vtop">20</output></div>
     <small id="vlmmsg"></small>
   </section>
-  <button id="go" class="primary">Search</button>
+</div>
+<footer><button id="go" class="primary">Search</button></footer>
 </aside>
 <section id="results"><div id="notes"></div><div id="grid"></div></section>
 </main>

@@ -3,6 +3,13 @@ Embeddings are computed lazily for the shortlist only, never at index time."""
 import numpy as np
 
 _app = None
+_root = None  # folder holding models/buffalo_l (e.g. found on the user's drive); None = default download location
+
+
+def set_root(path):
+    global _root, _app
+    if path != _root:
+        _root, _app = path, None
 
 
 def available() -> tuple[bool, str]:
@@ -19,7 +26,7 @@ def _get():
     if _app is None:
         from insightface.app import FaceAnalysis
 
-        _app = FaceAnalysis(name="buffalo_l", root=str(__import__("posefinder.paths", fromlist=["MODELS"]).MODELS),
+        _app = FaceAnalysis(name="buffalo_l", root=_root or str(__import__("posefinder.paths", fromlist=["MODELS"]).MODELS),
                             providers=["CPUExecutionProvider"], allowed_modules=["detection", "recognition"])
         _app.prepare(ctx_id=-1, det_size=(640, 640))
     return _app

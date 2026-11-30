@@ -33,3 +33,27 @@ def wrap180(a: float) -> float:
 
 def angle_diff(a: float, b: float) -> float:
     return abs(wrap180(a - b))
+
+
+def coarse_yaw_from_pose(nose, ear_l, ear_r, min_vis: float = 0.5):
+    """Rough head yaw (degrees, + = toward image right) from pose landmarks when no face mesh is available.
+
+    Each landmark is (x, y, visibility) in image coordinates. Works for profile / strongly turned heads, where one
+    ear is hidden. Returns None if the nose is not visible or no ear is.
+    """
+    nx, _, nv = nose
+    if nv < min_vis:
+        return None
+    vis = [e for e in (ear_l, ear_r) if e[2] >= min_vis]
+    if not vis:
+        return None
+    if len(vis) == 2:
+        mid = (vis[0][0] + vis[1][0]) / 2
+        half = abs(vis[0][0] - vis[1][0]) / 2
+        if half < 1e-6:
+            return None
+        r = max(-1.0, min(1.0, (nx - mid) / half))
+        return math.degrees(math.asin(r))
+    # one ear visible: head is near profile; nose sits on the far side of the ear from the back of the head
+    ex = vis[0][0]
+    return 80.0 if nx > ex else -80.0

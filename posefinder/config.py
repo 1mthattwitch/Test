@@ -7,6 +7,7 @@ DEFAULTS = {
     "folders": [],
     "google": {"api_key": "", "cx": ""},
     "vlm": {"api": "ollama", "base_url": "http://localhost:11434", "model": ""},
+    "models": {"roots": [], "llama_server": ""},
 }
 
 

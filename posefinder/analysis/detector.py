@@ -7,7 +7,7 @@ import numpy as np
 
 from . import models
 from .features import Body, Face, PhotoFeatures
-from .geometry import euler_from_matrix
+from .geometry import coarse_yaw_from_pose, euler_from_matrix
 
 MAX_SIDE = 1280
 
@@ -71,6 +71,10 @@ class Detector:
         faces = self._extract_faces(fres, small, 0, 0, scale)
         if not faces:
             faces = self._tiled_faces(small, scale)
+        if not faces and pres.pose_landmarks:
+            f = self._profile_face(pres.pose_landmarks[0], w, h, scale)
+            if f:
+                faces = [f]
         faces.sort(key=lambda f: -f.face_px)
 
         body = None
@@ -113,6 +117,21 @@ class Detector:
                 )
             )
         return faces
+
+    @staticmethod
+    def _profile_face(lm, w, h, scale):
+        """No face mesh (profile / heavily turned head): estimate yaw from nose + ears of the body pose."""
+        nose, el, er = lm[0], lm[7], lm[8]
+        yaw = coarse_yaw_from_pose((nose.x * w, nose.y * h, nose.visibility), (el.x * w, el.y * h, el.visibility),
+                                   (er.x * w, er.y * h, er.visibility))
+        if yaw is None:
+            return None
+        xs = [p.x * w for p in (nose, el, er) if p.visibility > 0.5]
+        ys = [p.y * h for p in (nose, el, er) if p.visibility > 0.5]
+        size = max(max(xs) - min(xs), 0.1 * w * 0.5)
+        return Face(yaw=yaw, pitch=0.0, roll=0.0, gaze_yaw=yaw, gaze_pitch=0.0,
+                    bbox=[(min(xs) - size / 2) / scale, (min(ys) - size / 2) / scale, size * 2 / scale, size * 2 / scale],
+                    face_px=int(size * 2 / scale), blur=0.0, approx=True)
 
     def _tiled_faces(self, small, scale):
         """Fallback for group/wide shots where the full-frame pass finds nothing: scan overlapping tiles."""

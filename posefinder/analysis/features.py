@@ -12,6 +12,7 @@ class Face:
     face_px: int  # face width in original pixels
     blur: float  # variance of Laplacian of the face crop (higher = sharper)
     embedding: list | None = None
+    approx: bool = False  # True when estimated from body-pose landmarks (profile view), not a face mesh
 
 
 @dataclass

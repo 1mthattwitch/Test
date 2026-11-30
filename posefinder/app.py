@@ -15,9 +15,10 @@ from PIL import Image
 from pydantic import BaseModel
 
 from . import config as configmod
-from .analysis import identity
+from .analysis import identity, localmodels
 from .analysis.detector import get_detector, load_image
 from .analysis.vlm import RECOMMENDED, VLM
+from .analysis.localmodels import LlamaServer
 from .index.scanner import Scanner, analyze_file, list_images
 from .index.store import Store
 from .matching.rerank import blend
@@ -33,6 +34,7 @@ scanner = Scanner(store)
 app = FastAPI(title="Pose Finder")
 allowed_roots: set[str] = {str(CACHE), str(EXPORTS)} | {str(Path(f).resolve()) for f in cfg["folders"]}
 reference: dict = {}  # last uploaded reference (features + temp path)
+llama = LlamaServer()
 
 
 def sources():
@@ -157,7 +159,7 @@ def search(req: SearchReq):
             face = ft.faces[m.face_index]
             results.append({"path": path, "origin": origin, "score": m.score, "geo_score": m.score, "mirrored": m.mirrored,
                             "detail": m.detail, "width": ft.width, "height": ft.height, "face_px": face.face_px,
-                            "yaw": face.yaw, "pitch": face.pitch, "roll": face.roll, "gaze_yaw": face.gaze_yaw})
+                            "approx": face.approx, "yaw": face.yaw, "pitch": face.pitch, "roll": face.roll, "gaze_yaw": face.gaze_yaw})
     results.sort(key=lambda r: -r["score"])
 
     if req.same_person and reference:
@@ -165,6 +167,8 @@ def search(req: SearchReq):
         if not ok:
             notes.append(why)
         else:
+            found = next((m for m in localmodels.cached()["models"] if m["kind"] == "insightface" and m["extra"].get("root")), None)
+            identity.set_root(found["extra"]["root"] if found else None)
             ref_emb = identity.embed_largest(load_image(reference["path"]))
             keep = []
             for r in results[:150]:
@@ -177,9 +181,9 @@ def search(req: SearchReq):
 
     v = req.vlm
     if v.get("enabled") and v.get("target"):
-        client = vlm_client(v.get("model"))
-        if not client.available():
-            notes.append("Local VLM not reachable; showing geometry-only ranking.")
+        client, vnote = prepare_vlm(v)
+        if client is None or (v.get("source") != "gguf" and not client.available()):
+            notes.append("Local VLM not reachable; showing geometry-only ranking." + (f" ({vnote})" if vnote else ""))
         else:
             for r in results[: int(v.get("top_n", 20))]:
                 j = client.judge(r["path"], v["target"])
@@ -242,6 +246,87 @@ def reveal(req: PathReq):
         subprocess.Popen(["open", "-R", p])
     else:
         subprocess.Popen(["xdg-open", str(Path(p).parent)])
+    return {"ok": True}
+
+
+
+def _model_roots():
+    return localmodels.default_roots(cfg["models"]["roots"])
+
+
+@app.get("/api/local-models")
+def local_models():
+    d = localmodels.cached()
+    d["roots_used"] = _model_roots()
+    return d
+
+
+class ScanReq(BaseModel):
+    roots: list[str] = []
+
+
+@app.post("/api/local-models/scan")
+def local_models_scan(req: ScanReq):
+    roots = req.roots or _model_roots()
+    if not roots:
+        raise HTTPException(400, "No drives to scan. Type a folder such as L:\\ in the box, or set [models] roots in config.local.toml.")
+    return {"started": localmodels.start_scan(roots), "roots": roots}
+
+
+def prepare_vlm(v: dict):
+    """Return (client | None, note). Starts Ollama / llama-server on demand for models found on disk."""
+    src = v.get("source", "ollama")
+    if src == "gguf":
+        exe = cfg["models"].get("llama_server") or next(
+            (m["path"] for m in localmodels.cached()["models"] if m["kind"] == "llama-server"), "")
+        if not exe:
+            return None, "llama-server.exe not found. Put its path in config.local.toml ([models] llama_server)."
+        err = llama.ensure(exe, v.get("gguf", ""), v.get("mmproj", ""))
+        return (None, err) if err else (VLM(llama.base_url(), "local", "openai"), "")
+    err = localmodels.ensure_ollama(v.get("store"), cfg["vlm"]["base_url"])
+    if err:
+        return None, err
+    client = vlm_client(v.get("model"))
+    if v.get("model") and v["model"] not in client.models():
+        hint = f" Quit Ollama (system tray) and start Pose Finder again so it uses {v['store']}." if v.get("store") else ""
+        return None, f"Ollama is running but does not have {v['model']}.{hint}"
+    return client, ""
+
+
+class PrepReq(BaseModel):
+    vlm: dict
+
+
+@app.post("/api/vlm/prepare")
+def vlm_prepare(req: PrepReq):
+    client, note = prepare_vlm(req.vlm)
+    return {"ok": client is not None, "note": note}
+
+
+@app.post("/api/pick-folder")
+def pick_folder():
+    """Native folder dialog on the machine running the app (the user's PC)."""
+    code = ("import tkinter as t\nfrom tkinter import filedialog as f\nr=t.Tk();r.withdraw();r.attributes('-topmost',True)\n"
+            "print(f.askdirectory(title='Choose a photo folder'))")
+    try:
+        out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=300)
+    except (OSError, subprocess.TimeoutExpired):
+        raise HTTPException(501, "Folder dialog is not available; type the folder path instead.")
+    if out.returncode != 0:
+        raise HTTPException(501, "Folder dialog is not available; type the folder path instead.")
+    return {"folder": out.stdout.strip().replace("/", os.sep) if out.stdout.strip() else ""}
+
+
+@app.post("/api/open")
+def open_default(req: PathReq):
+    """Open an image in the system's default app (Photoshop if that is your default for the file type)."""
+    p = allow(req.path)
+    if sys.platform == "win32":
+        os.startfile(p)  # noqa: S606
+    elif sys.platform == "darwin":
+        subprocess.Popen(["open", p])
+    else:
+        subprocess.Popen(["xdg-open", p])
     return {"ok": True}
 
 

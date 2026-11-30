@@ -1,0 +1,52 @@
+POSE FINDER - FIRST-TIME SETUP (Windows)
+=========================================
+
+You only do steps 1-3 once. After that, double-click run.bat: it checks GitHub for updates, then opens the app.
+
+1. Install Python and Git (open "Windows PowerShell" or "Terminal" and paste each line):
+
+       winget install Python.Python.3.12
+       winget install Git.Git
+
+   No winget? Download Python from https://www.python.org/downloads/ (tick "Add python.exe to PATH") and Git from
+   https://git-scm.com/download/win (default options are fine). Then close and reopen any open windows.
+
+2. Unzip PoseFinder-windows.zip somewhere you keep programs, e.g.  C:\PoseFinder   (not inside Program Files).
+
+3. Double-click  run.bat
+   - The first run creates the Python environment and installs packages (a few minutes, needs internet).
+   - Because your GitHub repository is private, Git opens a GitHub sign-in in your browser the first time it
+     checks for updates. Sign in as the repository owner and approve. You will not be asked again.
+   - If the sign-in never appears, or you prefer a token: on GitHub go to Settings > Developer settings >
+     Fine-grained tokens > Generate. Give it access to ONLY this repository with "Contents: Read-only", then use your
+     GitHub username and the token as the password when Git asks.
+   - If updates fail for any reason the app still starts with the version you have; the message is in
+     logs\launch.log.
+
+4. (Optional) Desktop icon: double-click  Create-Shortcut.bat
+
+USING YOUR L: DRIVE MODELS
+--------------------------
+In the app, under "4. Local AI", click "Scan drives". It looks through your drives for:
+  * Ollama model folders (a folder containing "manifests" and "blobs")
+  * .gguf files (vision models need their matching "mmproj" .gguf next to them)
+  * InsightFace "buffalo_l" weights (used by "Same person only")
+To scan only the L: drive, create a file called  config.local.toml  next to run.bat containing:
+
+       [models]
+       roots = ["L:\\"]
+       llama_server = "L:\\tools\\llama-server.exe"      # only needed for loose .gguf models
+
+Ollama models: install Ollama from https://ollama.com. If your models live on L:, Pose Finder starts Ollama for you
+pointing at that folder. If Ollama is already running (system tray icon) with a different folder, quit it from the tray
+and start Pose Finder again.
+
+GOOD VISION MODELS TO LOOK FOR ON YOUR DRIVE
+  Qwen2.5-VL 7B, Gemma 3 (4B/12B), MiniCPM-V, Llama 3.2 Vision, Moondream (smallest/fastest).
+Image-generation checkpoints (.safetensors / ComfyUI) are not used for pose matching.
+
+IF SOMETHING GOES WRONG
+  * Window closes / error: open logs\launch.log
+  * "Port 8765 is used": close the other Pose Finder window, or put  [server]  port = 8766  in config.local.toml
+  * Update message says "local changes": you edited program files; your settings (config.local.toml), indexed
+    folders and exports are never touched by updates.

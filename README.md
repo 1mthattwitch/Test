@@ -2,9 +2,12 @@
 
 Find photos where a person faces the same way as your reference: head turn/tilt, eye gaze and shoulder angle. Searches folders you choose (offline) and optionally the web. Built for picking replacement photos for Photoshop work.
 
+## First-time setup
+See **START-HERE.txt** (Python + Git install, GitHub sign-in, L: drive models).
+
 ## Run (Windows)
 1. Install Python 3.11+ (tick "Add to PATH").
-2. Double-click `run.bat`. First run installs packages and downloads two small models (~10 MB), then opens http://127.0.0.1:8765.
+2. Double-click `run.bat`. It first checks GitHub for updates (your settings and data are never touched), installs packages when needed, then opens http://127.0.0.1:8765.
 3. After that first run everything local works with no internet. To pre-download models: `run.bat --fetch-models`.
 
 ## Use
@@ -43,3 +46,6 @@ Head pose is typically within a few degrees on clear faces. Gaze is approximate 
 
 ## Tests
 `pip install pytest httpx` then `pytest`. The real-photo tests are skipped unless `POSEFINDER_SAMPLES` points to a folder of face photos (not included; they are third-party images). `node tests/ui_smoke.js <folder> <reference.jpg> <shot-dir>` runs a headless-browser check against a running server (needs Playwright). `run.bat` has not been tested on Windows.
+
+## Releasing updates (maintainer)
+`run.bat` pulls `main` from GitHub on every launch. Push to `main` to ship a change. `python scripts/build_zip.py` builds `dist/PoseFinder-windows.zip` (app + models + git metadata, no credentials).
