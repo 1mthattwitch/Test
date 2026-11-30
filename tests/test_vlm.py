@@ -120,7 +120,7 @@ def test_search_blends_vlm_and_falls_back(server, tmp_path, monkeypatch):
     c = TestClient(appmod.app)
     base = {"criteria": dict(yaw=0, pitch=0, roll=0, allow_mirror=False), "folders": [str(folder)]}
     plain = c.post("/api/search", json=base).json()
-    assert plain["notes"] == [] and [round(r["score"], 2) for r in plain["results"]] == [1.0, 0.67, 0.0]
+    assert plain["notes"] == [] and [round(r["score"], 2) for r in plain["results"]] == [1.0, 0.86, 0.28]
     withv = c.post("/api/search", json={**base, "vlm": {"enabled": True, "model": "fake-vl:7b", "target": "x", "weight": 0.5, "top_n": 2}}).json()
     top2 = withv["results"][:2]
     assert all("vlm" in r for r in withv["results"][:2]) and "vlm" not in withv["results"][2]

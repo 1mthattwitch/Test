@@ -28,3 +28,13 @@ progress{width:100%}
 @media (max-width:820px){main{grid-template-columns:1fr;height:auto}aside{border-right:0}.scroll{overflow:visible}#results{overflow:visible}footer{position:sticky;bottom:0}.sl{grid-template-columns:95px 1fr 44px}}
 aside section:last-of-type{margin-bottom:8px}
 .acts{flex-wrap:wrap}.acts button{min-width:70px}.tag.approx{background:#6b7fd7;color:#fff}optgroup{font-style:normal}
+
+#pose3d{width:100%;height:270px;display:block;border:1px solid var(--line);border-radius:8px;background:radial-gradient(circle at 50% 35%,#2a3140,#14171c);cursor:grab}
+.views button{flex:1}.legend i{display:inline-block;width:9px;height:9px;border-radius:50%;margin:0 3px 0 6px;vertical-align:middle}
+.refwrap{position:relative;display:inline-block;margin-top:8px}.refwrap .ref{margin-top:0}
+.axes{position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none}
+.thumb{position:relative;display:block}.thumb img{display:block}.thumb canvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.delta{display:flex;gap:6px;flex-wrap:wrap}.delta b{color:var(--fg);font-weight:600}.bar{height:4px;border-radius:2px;background:var(--line);overflow:hidden}.bar i{display:block;height:100%;background:linear-gradient(90deg,#c0504d,#e9a23b,#3ddc84)}
+.tag.manual{background:#3ddc84;color:#04210f}.tag.warn{background:#7a6a2f;color:#fff}
+#fixbar{margin-top:8px;padding:8px;border:1px solid #e9a23b;border-radius:6px;background:rgba(233,162,59,.08)}button.primary2{background:var(--acc);border-color:var(--acc);color:#fff;flex:1}
+.card.fixing{outline:2px solid #e9a23b}

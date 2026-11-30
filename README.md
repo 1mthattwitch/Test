@@ -11,8 +11,10 @@ See **START-HERE.txt** (Python + Git install, GitHub sign-in, L: drive models).
 3. After that first run everything local works with no internet. To pre-download models: `run.bat --fetch-models`.
 
 ## Use
-1. Drop a reference photo. Its yaw/pitch/roll, gaze and body angle fill the sliders; tweak them or set them by hand with no photo.
-2. Tick what must match (head / gaze / body) and set weights. Tolerance is the angle where a match scores 0%.
+Quick tour: drop a reference photo, check the **Pose model** (3D mannequin) shows the pose you expect (drag it to change it; results re-rank live), then search. Cards show how far off turn/nod are and how much to rotate the photo; hover a card to compare its pose with yours; **Fix pose** corrects a wrong estimate. Accuracy details: `docs/accuracy.md`.
+
+1. Drop a reference photo. Its turn/nod/tilt, gaze and body angle fill the sliders and pose the 3D model; drag the model or the sliders to change the target, or pose it by hand with no photo.
+2. Tick what must match (head / gaze / body) and set weights. Head tilt is off by default because you can rotate the photo; tick "Also match head tilt" to include it. Tolerance is the angle error that scores 50%.
 3. Add folders, click **Index folders** (once per folder; unchanged files are skipped next time), and/or tick a web source and type a query.
 4. **Search**. Cards show match %, the measured angles, and tags:
    - **flip in Photoshop**: matches only when mirrored (Edit > Transform > Flip Horizontal). Untick "Allow mirrored" to hide these.

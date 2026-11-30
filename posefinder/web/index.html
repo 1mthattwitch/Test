@@ -10,15 +10,25 @@
   <section>
     <h2>1. Reference</h2>
     <div id="drop" class="drop">Drop a reference photo here<br><small>or click to choose</small><input id="file" type="file" accept="image/*" hidden></div>
-    <img id="refimg" class="ref" hidden>
+    <div class="refwrap"><img id="refimg" class="ref" hidden><canvas id="refaxes" class="axes"></canvas></div>
     <p class="hint" id="refmsg">No reference? Set the angles by hand below.</p>
+  </section>
+  <section id="posepanel">
+    <h2>Pose model <small>drag to pose it</small></h2>
+    <canvas id="pose3d"></canvas>
+    <div class="row views"><button data-view="photo">Photo view</button><button data-view="side">Side</button><button data-view="top">Top</button></div>
+    <div class="row"><select id="preset"></select><button id="mirrorpose" title="Mirror left/right">⇄ Mirror</button><button id="resetpose" title="Back to the reference photo's pose">Reset</button></div>
+    <label class="row"><input type="checkbox" id="axeson" checked> Show the estimated head axes on photos <small class="legend"><i style="background:#ff4d4d"></i>right <i style="background:#37d67a"></i>up <i style="background:#4da3ff"></i>facing</small></label>
+    <small class="hint">Drag the head to turn / nod (hold Shift to tilt). Drag the body to turn it (Shift = shoulder tilt). Drag the blue dot to move the eyes. Drag the background to orbit; double-click to reset the view. Results re-rank as you pose it.</small>
+    <div id="fixbar" hidden><b id="fixname"></b><div class="row"><button id="fixsave" class="primary2">Save as this photo's pose</button><button id="fixcancel">Cancel</button></div></div>
   </section>
   <section>
     <h2>2. What should match?</h2>
     <label class="crit"><input type="checkbox" id="c_head" checked> Head pose <input type="range" id="w_head" min="0" max="2" step="0.1" value="1"></label>
-    <div class="sl"><span>Yaw (turn)</span><input type="range" id="yaw" min="-90" max="90" value="0"><output id="o_yaw">0°</output></div>
-    <div class="sl"><span>Pitch (up/down)</span><input type="range" id="pitch" min="-45" max="45" value="0"><output id="o_pitch">0°</output></div>
-    <div class="sl"><span>Roll (tilt)</span><input type="range" id="roll" min="-45" max="45" value="0"><output id="o_roll">0°</output></div>
+    <div class="sl"><span>Yaw (turn)</span><input type="range" id="yaw" min="-95" max="95" value="0"><output id="o_yaw">0°</output></div>
+    <div class="sl"><span>Pitch (up/down)</span><input type="range" id="pitch" min="-65" max="65" value="0"><output id="o_pitch">0°</output></div>
+    <div class="sl"><span>Roll (tilt)</span><input type="range" id="roll" min="-60" max="60" value="0"><output id="o_roll">0°</output></div>
+    <label class="row"><input type="checkbox" id="use_roll"> Also match head tilt <small>(off: just rotate the photo; each card says how much)</small></label>
     <label class="crit"><input type="checkbox" id="c_gaze"> Gaze (eyes) <input type="range" id="w_gaze" min="0" max="2" step="0.1" value="1"></label>
     <div class="sl"><span>Gaze yaw</span><input type="range" id="gaze_yaw" min="-90" max="90" value="0"><output id="o_gaze_yaw">0°</output></div>
     <div class="sl"><span>Gaze pitch</span><input type="range" id="gaze_pitch" min="-45" max="45" value="0"><output id="o_gaze_pitch">0°</output></div>
@@ -26,8 +36,8 @@
     <div class="sl"><span>Body yaw</span><input type="range" id="body_yaw" min="-90" max="90" value="0"><output id="o_body_yaw">0°</output></div>
     <div class="sl"><span>Shoulder tilt</span><input type="range" id="body_roll" min="-45" max="45" value="0"><output id="o_body_roll">0°</output></div>
     <label class="row"><input type="checkbox" id="mirror" checked> Allow mirrored matches (flip in Photoshop)</label>
-    <div class="sl"><span>Tolerance</span><input type="range" id="tol" min="5" max="60" value="30"><output id="o_tol">30°</output></div>
-    <div class="sl"><span>Min face width</span><input type="range" id="minface" min="0" max="800" step="10" value="0"><output id="o_minface">0 px</output></div>
+    <div class="sl"><span>Tolerance</span><input type="range" id="tol" min="5" max="60" value="25"><output id="o_tol">25°</output></div>
+    <div class="sl"><span>Min face width</span><input type="range" id="minface" min="0" max="800" step="10" value="120"><output id="o_minface">120 px</output></div>
     <label class="row"><input type="checkbox" id="same"> Same person only <small id="samemsg"></small></label>
   </section>
   <section>
@@ -56,5 +66,7 @@
 </aside>
 <section id="results"><div id="notes"></div><div id="grid"></div></section>
 </main>
+<script src="vendor/three.min.js"></script>
+<script src="pose3d.js"></script>
 <script src="app.js"></script>
 </body></html>
