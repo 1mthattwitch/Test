@@ -117,6 +117,7 @@ class Detector:
                     face_px=int((x1 - x0) / scale),
                     blur=blur,
                     reliability=reliability(int((x1 - x0) / scale)),
+                    **self._landmarks(pts, ox, oy, scale),
                 )
             )
         return faces
@@ -135,6 +136,18 @@ class Detector:
         return Face(yaw=yaw, pitch=0.0, roll=0.0, gaze_yaw=yaw, gaze_pitch=0.0,
                     bbox=[(min(xs) - size / 2) / scale, (min(ys) - size / 2) / scale, size * 2 / scale, size * 2 / scale],
                     face_px=int(size * 2 / scale), blur=0.0, approx=True, reliability=0.3)
+
+    @staticmethod
+    def _landmarks(pts, ox, oy, scale):
+        """Eye centres (iris if available, else eye-corner midpoints), nose tip and mouth centre in original pixels."""
+        def pt(p):
+            return [float((p[0] + ox) / scale), float((p[1] + oy) / scale)]
+        if len(pts) > 473:
+            eyes = [pt(pts[468]), pt(pts[473])]
+        else:
+            eyes = [pt((pts[33] + pts[133]) / 2), pt((pts[263] + pts[362]) / 2)]
+        eyes.sort(key=lambda e: e[0])
+        return {"eyes": eyes, "nose": pt(pts[1]), "mouth": pt((pts[13] + pts[14]) / 2)}
 
     def _tiled_faces(self, small, scale):
         """Fallback for group/wide shots where the full-frame pass finds nothing: scan overlapping tiles."""

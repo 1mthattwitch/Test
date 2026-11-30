@@ -21,6 +21,13 @@ Quick tour: drop a reference photo, check the **Pose model** (3D mannequin) show
    - **low-res face**: face under 200 px wide.
 5. **Open**, **Show file**, or **Export** (copies to `exports/`). Web downloads are kept in `cache/`.
 
+## Search engines (no API key needed)
+DuckDuckGo and Bing (via the `ddgs` library), Wikimedia Commons, Openverse (Creative-Commons photos), Flickr (tag search), plus experimental Brave and Yahoo scrapers. Google Programmable Search stays available if you add a key. Tick any combination in "Web search engines"; they run in parallel, the same photo from several engines is merged, and a failing engine only adds a note. **Test engines** tries each one from your PC (green/red dots) so you can see which work on your network. Result cards show the engine, licence and a link to the source page.
+Engines were written against each service's documented format but could not be tried against the live sites from the build environment, so use **Test engines** first; Brave and Yahoo may need a fix if those sites change.
+
+## Photo studio (Adjust button on each result)
+Non-destructive: your original is never changed, edits are re-rendered as you move the sliders, and **Save** writes a new file into `exports/`. Tools: flip, straighten (one click applies the card's tilt hint), crop presets (1:1 profile, 4:5, 9:16 ...), automatic head framing, zoom/pan, exposure, contrast, saturation, warmth, tint, highlights, shadows, sharpen, 2x/4x smooth upscale, size presets, round avatar PNG, JPG/PNG/WebP. **Auto-match to reference** flips the photo if needed and scales, rotates and moves it so the eyes land exactly on the reference's eyes (with an optional colour match and nudge sliders and a see-through reference overlay). Settings are remembered per photo.
+
 ## Web sources
 - **DuckDuckGo**: no key needed.
 - **Google**: Programmable Search API. Put `api_key` and `cx` in `config.local.toml` under `[google]` (free quota about 100 queries/day).
@@ -49,5 +56,7 @@ Head pose is typically within a few degrees on clear faces. Gaze is approximate 
 ## Tests
 `pip install pytest httpx` then `pytest`. The real-photo tests are skipped unless `POSEFINDER_SAMPLES` points to a folder of face photos (not included; they are third-party images). `node tests/ui_smoke.js <folder> <reference.jpg> <shot-dir>` runs a headless-browser check against a running server (needs Playwright). `run.bat` has not been tested on Windows.
 
-## Releasing updates (maintainer)
-`run.bat` pulls `main` from GitHub on every launch. Push to `main` to ship a change. `python scripts/build_zip.py` builds `dist/PoseFinder-windows.zip` (app + models + git metadata, no credentials).
+## Updates
+`run.bat` checks GitHub on every launch and brings the program files up to the latest `main` (merge a PR into `main` to ship a change). It shows what changed, backs up any program files you edited to `logs/backup-*/` before replacing them, restarts itself if the launcher was updated, and falls back to the installed version when offline. Your settings, photos index and exports are never touched. To follow another branch set `[update] branch` in `config.local.toml`.
+
+### Releasing (maintainer) `python scripts/build_zip.py` builds `dist/PoseFinder-windows.zip` (app + models + git metadata, no credentials).

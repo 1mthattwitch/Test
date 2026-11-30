@@ -28,7 +28,7 @@ const ok = (c, m) => (c ? console.log('ok  ', m) : fail(m));
   await p.fill('#folder', folder); await p.click('#addfolder'); await p.click('#index');
   await p.waitForFunction(() => /\d+\/\d+/.test(document.getElementById('progtxt').textContent) && document.getElementById('prog').hidden, null, { timeout: 90000 });
   await p.click('#go'); await p.waitForSelector('.card', { timeout: 30000 });
-  await p.waitForFunction(() => [...document.images].every((i) => i.complete), null, { timeout: 15000 });
+  await p.waitForFunction(() => [...document.querySelectorAll('.card img')].every((i) => i.complete), null, { timeout: 15000 });
   const order = () => p.$$eval('.card', (cs) => cs.map((c) => c._row.path.split('/').pop()));
   const scores = () => p.$$eval('.card', (cs) => cs.map((c) => c._row.score));
   const before = await order(); const sBefore = await scores(); console.log('before:', before.slice(0, 4).join(', '));

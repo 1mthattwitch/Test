@@ -46,8 +46,9 @@
     <ul id="folders"></ul>
     <div class="row"><button id="index">Index folders</button><button id="cancel" hidden>Cancel</button></div>
     <progress id="prog" hidden></progress><small id="progtxt"></small>
-    <label class="row"><input type="checkbox" id="s_ddg"> DuckDuckGo</label>
-    <label class="row"><input type="checkbox" id="s_google"> Google <small id="googlemsg"></small></label>
+    <div class="enghead"><b>Web search engines</b> <small id="engmsg"></small></div>
+    <div id="engines"></div>
+    <div class="row"><button id="engall">All</button><button id="engnone">None</button><button id="engtest" title="Try each engine once from this PC">Test engines</button></div>
     <input id="query" placeholder="Web search, e.g. 'Taylor Swift portrait'">
     <div class="sl"><span>Web results</span><input type="range" id="webn" min="10" max="100" step="10" value="30"><output id="o_webn">30</output></div>
   </section>
@@ -66,7 +67,25 @@
 </aside>
 <section id="results"><div id="notes"></div><div id="grid"></div></section>
 </main>
+<div id="studio" hidden>
+  <div class="st-box">
+    <div class="st-head"><b id="st_title">Studio</b><span id="st_msg" class="hint"></span><button id="st_close" title="Close (Esc)">✕</button></div>
+    <div class="st-body">
+      <div class="st-view">
+        <div class="st-stage"><img id="st_prev" alt="preview"><img id="st_ref" alt="reference" hidden></div>
+        <div class="row st-under">
+          <button id="st_before" title="Hold to see the untouched original">Hold: original</button>
+          <label><input type="checkbox" id="st_onion"> See reference through it</label>
+          <input type="range" id="st_onion_op" min="0" max="100" value="50" title="Reference opacity">
+        </div>
+        <small id="st_info"></small>
+      </div>
+      <div class="st-tools" id="st_tools"></div>
+    </div>
+  </div>
+</div>
 <script src="vendor/three.min.js"></script>
 <script src="pose3d.js"></script>
+<script src="studio.js"></script>
 <script src="app.js"></script>
 </body></html>

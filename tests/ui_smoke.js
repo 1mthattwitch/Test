@@ -24,7 +24,7 @@ const fail = (m) => { console.error('FAIL:', m); process.exitCode = 1; };
   await p.click('#go');
   await p.waitForSelector('.card', { timeout: 30000 }).catch(async () => fail('no cards; notes: ' + (await p.locator('#notes').textContent())));
   if (process.exitCode) { await b.close(); return; }
-  await p.waitForFunction(() => [...document.images].every((i) => i.complete && i.naturalWidth > 0), null, { timeout: 15000 }).catch(() => fail('thumbnails did not all load'));
+  await p.waitForFunction(() => [...document.querySelectorAll('.card img')].every((i) => i.complete && i.naturalWidth > 0), null, { timeout: 15000 }).catch(() => fail('thumbnails did not all load'));
   const cards = await p.locator('.card').count();
   const first = await p.locator('.card .score').first().textContent();
   console.log('cards:', cards, 'top:', first, '| mirrored tags:', await p.locator('.tag:not(.low)').count());
@@ -39,7 +39,7 @@ const fail = (m) => { console.error('FAIL:', m); process.exitCode = 1; };
   await p.waitForFunction(() => !document.getElementById('go').disabled, null, { timeout: 30000 });
   if ((await p.locator('.tag:not(.low)').count()) !== 0) fail('mirror tags shown with mirror off');
   // web source with no key/offline must produce a note, not a crash
-  await p.check('#s_ddg'); await p.fill('#query', 'test'); await p.click('#go');
+  await p.check('#engines input[value=duckduckgo]'); await p.fill('#query', 'test'); await p.click('#go');
   await p.waitForFunction(() => !document.getElementById('go').disabled, null, { timeout: 60000 });
   console.log('web notes:', (await p.locator('#notes p').allTextContents()).join(' | ') || '(none)');
   // dark + narrow

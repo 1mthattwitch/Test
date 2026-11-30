@@ -103,12 +103,43 @@ $("scanmodels").onclick = async () => {
   const t = setInterval(async () => { const d = await api("/api/local-models"); if (!d.scanning) { clearInterval(t); loadModels(); } }, 1500);
 };
 
+// ---------------------------------------------------------------- search engines
+function buildEngines(src) {
+  const saved = JSON.parse(localStorage.getItem("pf_engines") || "null");
+  const box = $("engines"); box.innerHTML = "";
+  Object.entries(src).forEach(([name, e]) => {
+    const l = document.createElement("label");
+    l.title = e.available ? (e.experimental ? "Experimental: depends on the site's page format" : "") : e.reason;
+    l.innerHTML = `<input type="checkbox" value="${name}"><i class="dot" id="dot_${name}"></i><span></span>`;
+    l.querySelector("span").textContent = e.label.replace(/ \(.*\)$/, "");
+    if (e.experimental) l.querySelector("span").insertAdjacentHTML("afterend", '<span class="exp">beta</span>');
+    const cb = l.querySelector("input");
+    cb.disabled = !e.available; l.classList.toggle("off", !e.available);
+    cb.checked = e.available && (saved ? saved.includes(name) : e.default);
+    cb.onchange = saveEngines; box.append(l);
+  });
+  $("engmsg").textContent = "";
+}
+const engineBoxes = () => [...document.querySelectorAll("#engines input")];
+function saveEngines() { localStorage.setItem("pf_engines", JSON.stringify(engineBoxes().filter((c) => c.checked).map((c) => c.value))); }
+$("engall").onclick = () => { engineBoxes().forEach((c) => { if (!c.disabled && !c.closest("label").querySelector(".exp")) c.checked = true; }); saveEngines(); };
+$("engnone").onclick = () => { engineBoxes().forEach((c) => (c.checked = false)); saveEngines(); };
+$("engtest").onclick = async () => {
+  $("engmsg").textContent = "testing…"; $("engtest").disabled = true;
+  try {
+    const r = await post("/api/engines/test", {});
+    Object.entries(r).forEach(([name, v]) => { const d = $("dot_" + name); if (d) { d.className = "dot " + (v.ok ? "ok" : "bad"); d.parentElement.title = v.ok ? `works (${v.ms} ms)` : v.error; } });
+    const ok = Object.values(r).filter((v) => v.ok).length;
+    $("engmsg").textContent = `${ok}/${Object.keys(r).length} working (hover a dot for details)`;
+  } catch (e) { $("engmsg").textContent = e.message; }
+  $("engtest").disabled = false;
+};
+
 // status
 (async () => {
   try {
     const s = await api("/api/status");
-    if (!s.sources.google.available) { $("s_google").disabled = true; $("googlemsg").textContent = "(add API key in config.toml)"; }
-    if (!s.sources.duckduckgo.available) $("s_ddg").disabled = true;
+    buildEngines(s.sources);
     if (!s.identity.available) { $("same").disabled = true; $("samemsg").textContent = "(needs insightface)"; }
     window.runningModels = s.vlm.models; window.defaultModel = s.vlm.default;
     await loadModels();
@@ -160,8 +191,8 @@ function makeCard() {
   el.className = "card";
   el.innerHTML = `<div class="thumb"><img loading="lazy"><canvas></canvas></div>
     <div class="meta"><span class="score"></span><div class="bar"><i></i></div><span class="tags"></span>
-    <span class="angles"></span><span class="delta"></span><span class="hint2"></span><span class="size"></span><span class="cap"></span></div>
-    <div class="acts"><button data-a="open">Open</button><button data-a="reveal">Show file</button><button data-a="export">Export</button><button data-a="launch" title="Open in your default app (e.g. Photoshop)">Open in app</button><button data-a="copy">Copy path</button><button data-a="fix" title="The estimated pose looks wrong? Correct it with the 3D model">Fix pose</button></div>`;
+    <span class="angles"></span><span class="delta"></span><span class="hint2"></span><span class="size"></span><span class="web"></span><span class="cap"></span></div>
+    <div class="acts"><button data-a="open">Open</button><button data-a="reveal">Show file</button><button data-a="export">Export</button><button data-a="launch" title="Open in your default app (e.g. Photoshop)">Open in app</button><button data-a="copy">Copy path</button><button data-a="studio" class="accent" title="Straighten, flip, crop, colour-match and export this photo">Adjust</button><button data-a="fix" title="The estimated pose looks wrong? Correct it with the 3D model">Fix pose</button></div>`;
   const q = () => encodeURIComponent(el._row.path);
   const img = el.querySelector("img");
   img.addEventListener("load", () => drawCardAxes(el));
@@ -171,6 +202,7 @@ function makeCard() {
   el.querySelector("[data-a=export]").onclick = async (e) => { const x = await post("/api/export", { paths: [el._row.path] }); e.target.textContent = "Saved ✓"; e.target.title = x.folder; };
   el.querySelector("[data-a=launch]").onclick = () => post("/api/open", { path: el._row.path }).catch((e) => alert(e.message));
   el.querySelector("[data-a=copy]").onclick = async (e) => { try { await navigator.clipboard.writeText(el._row.path); e.target.textContent = "Copied ✓"; } catch { prompt("Path", el._row.path); } };
+  el.querySelector("[data-a=studio]").onclick = () => Studio.open(el._row);
   el.querySelector("[data-a=fix]").onclick = () => (el._row.manual && !fixing ? clearFix(el._row) : startFix(el._row));
   el.addEventListener("mouseenter", () => !fixing && viewer.setGhost(cardPose(el._row)));
   el.addEventListener("mouseleave", () => viewer.setGhost(null));
@@ -201,6 +233,12 @@ function fillCard(el, r) {
   el.querySelector(".hint2").textContent = !$("use_roll").checked && rot != null && Math.abs(rot) >= 3 ? `↻ rotate ${Math.abs(rot).toFixed(0)}° ${rot > 0 ? "clockwise" : "counter-clockwise"} to match the tilt` : "";
   el.querySelector(".size").textContent = `${r.width}×${r.height}, face ${r.face_px}px`;
   el.querySelector(".cap").textContent = r.vlm ? r.vlm.caption || "" : "";
+  const w = el.querySelector(".web"); w.textContent = "";
+  if (r.web) {
+    const bits = [(r.web.engines || [r.web.engine]).join(" + "), r.web.license, r.web.creator && "by " + r.web.creator].filter(Boolean).join(" · ");
+    w.append(document.createTextNode("🌐 " + bits + " "));
+    if (/^https?:/.test(r.web.page || "")) { const a = document.createElement("a"); a.href = r.web.page; a.target = "_blank"; a.rel = "noopener noreferrer"; a.textContent = "source page"; w.append(a); }
+  }
   el.querySelector("[data-a=fix]").textContent = r.manual && !fixing ? "Clear fix" : "Fix pose";
   drawCardAxes(el);
 }
@@ -226,8 +264,9 @@ function renderRows(rows) {
 
 // ---------------------------------------------------------------- search + live re-rank
 $("go").onclick = async () => {
-  const use_web = [$("s_ddg").checked && "duckduckgo", $("s_google").checked && "google"].filter(Boolean);
-  if (use_web.length && !$("query").value.trim()) return alert("Type a web search query");
+  // web engines only run when there is a query; with the box empty this is a folder-only search
+  const use_web = $("query").value.trim() ? engineBoxes().filter((c) => c.checked).map((c) => c.value) : [];
+  if (!use_web.length && !folders.length) return alert("Add a photo folder, or type a web search query and tick at least one engine.");
   $("go").disabled = true; $("go").textContent = "Searching…"; $("notes").innerHTML = ""; $("grid").innerHTML = ""; cards.clear(); lastRows = [];
   try {
     const r = await post("/api/search", {
@@ -253,7 +292,7 @@ async function rescore() {
     const r = await post("/api/rescore", { criteria: criteria(), paths: lastRows.map((x) => x.path) });
     if (seq !== rescoreSeq) return;   // a newer pose edit is already on its way
     const old = new Map(lastRows.map((x) => [x.path, x]));
-    r.results.forEach((n) => { const o = old.get(n.path); if (o) { n.origin = o.origin; if (o.vlm) n.vlm = o.vlm; } });
+    r.results.forEach((n) => { const o = old.get(n.path); if (o) { n.origin = o.origin; if (o.vlm) n.vlm = o.vlm; if (o.web) n.web = o.web; } });
     lastRows = r.results; renderRows(lastRows);
   } catch (e) { /* keep the current grid if the server is busy */ }
 }

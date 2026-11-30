@@ -53,7 +53,7 @@ def test_update_pulls_new_commit_and_keeps_user_files(world):
     (user / "data").mkdir(); (user / "data" / "index.sqlite").write_text("db")
     assert bs.update("main") == "up to date"
     publish(dev, "v2\n")
-    assert bs.update("main") == "updated (1 new change)"
+    assert bs.update("main").startswith("updated (1 new change): v2")
     assert (user / "app.txt").read_text() == "v2\n"
     assert (user / "config.local.toml").read_text() == "secret=1\n"
     assert (user / "data" / "index.sqlite").read_text() == "db"
@@ -69,13 +69,81 @@ def test_update_survives_offline_and_bad_remote(world):
     assert (user / "app.txt").read_text() == "v1\n"
 
 
-def test_update_with_local_edits_does_not_destroy_them(world):
+def test_local_edits_are_backed_up_then_replaced(world):
     dev, user, _ = world
     (user / "app.txt").write_text("my local edit\n")
+    (user / "config.local.toml").write_text("keep=1\n")
     publish(dev, "v2\n")
     msg = bs.update("main")
-    assert "not applied" in msg and "safe" in msg
-    assert (user / "app.txt").read_text() == "my local edit\n"
+    assert "saved in logs/backup-" in msg and "1 program file" in msg
+    assert (user / "app.txt").read_text() == "v2\n"                           # the update wins
+    assert (user / "config.local.toml").read_text() == "keep=1\n"           # user data is never touched
+    backup = next((user / "logs").glob("backup-*"))
+    assert (backup / "app.txt").read_text() == "my local edit\n" and "app.txt" in (backup / "NOTE.txt").read_text()
+    assert bs.LAST["backup"].endswith(backup.name) and bs.LAST["applied"]
+
+
+def test_summary_lists_new_commits_and_changed_files(world):
+    dev, user, _ = world
+    publish(dev, "a\n"); publish(dev, "b\n"); publish(dev, "c\n")
+    msg = bs.update("main")
+    assert "3 new changes" in msg and "c; b; a" in msg
+    assert bs.LAST["subjects"] == ["c", "b", "a"] and bs.LAST["changed"] == ["app.txt"] and not bs.LAST["self_changed"]
+
+
+def test_self_update_flag_and_relaunch(world, monkeypatch):
+    dev, user, _ = world
+    (dev / "scripts").mkdir(); (dev / "scripts" / "bootstrap.py").write_text("# v1\n")
+    git(dev, "add", "-A"); git(dev, "commit", "-q", "-m", "add launcher"); git(dev, "push", "-q", "origin", "main")
+    bs.update("main")
+    (dev / "scripts" / "bootstrap.py").write_text("# v2\n")
+    git(dev, "add", "-A"); git(dev, "commit", "-q", "-m", "launcher v2"); git(dev, "push", "-q", "origin", "main")
+    # main(): update, then run the new launcher once with --relaunched
+    calls = []
+    monkeypatch.setattr(bs.subprocess, "call", lambda cmd, **k: (calls.append(cmd), 0)[1])
+    monkeypatch.setattr(bs, "ensure_env", lambda: None); monkeypatch.setattr(bs, "ensure_models", lambda: None)
+    assert bs.main([]) == 0
+    assert bs.LAST["self_changed"] and len(calls) == 1 and "--relaunched" in calls[0] and "--no-update" in calls[0]
+    calls.clear()
+    assert bs.main(["--relaunched", "--no-update", "--no-launch"]) == 0 and calls == []     # the relaunched copy never loops
+
+
+def test_reindex_hint_when_analysis_version_changes(world):
+    dev, user, _ = world
+    f = dev / "posefinder" / "analysis"; f.mkdir(parents=True)
+    (f / "features.py").write_text("ANALYSIS_VERSION = 3\n")
+    git(dev, "add", "-A"); git(dev, "commit", "-q", "-m", "v3"); git(dev, "push", "-q", "origin", "main"); bs.update("main")
+    assert not bs.LAST["reindex"]
+    (f / "features.py").write_text("ANALYSIS_VERSION = 4\n")
+    git(dev, "add", "-A"); git(dev, "commit", "-q", "-m", "v4"); git(dev, "push", "-q", "origin", "main"); bs.update("main")
+    assert bs.LAST["reindex"]
+
+
+def test_follows_other_branch_and_falls_back_to_default(world, tmp_path):
+    dev, user, origin = world
+    git(dev, "checkout", "-q", "-b", "next"); (dev / "app.txt").write_text("from next\n")
+    git(dev, "commit", "-qam", "next work"); git(dev, "push", "-q", "origin", "next")
+    msg = bs.update("next")
+    assert "updated" in msg and (user / "app.txt").read_text() == "from next\n"
+    assert subprocess.run(["git", "rev-parse", "--abbrev-ref", "HEAD"], cwd=user, capture_output=True, text=True).stdout.strip() == "next"
+    msg = bs.update("does-not-exist")
+    assert "not found on GitHub, following 'main'" in msg and (user / "app.txt").read_text() == "v1\n"
+    assert subprocess.run(["git", "rev-parse", "--abbrev-ref", "HEAD"], cwd=user, capture_output=True, text=True).stdout.strip() == "main"
+
+
+def test_configured_branch(world):
+    dev, user, _ = world
+    assert bs.configured_branch() == "main"
+    (user / "config.local.toml").write_text('[server]\nport = 9\n\n[update]\nbranch = "release"\n')
+    assert bs.configured_branch() == "release"
+    (user / "config.local.toml").write_text("[models]\nroots = []\n")
+    assert bs.configured_branch() == "main"
+
+
+def test_friendly_errors():
+    assert "private" in bs.friendly_git_error("remote: Repository not found.\nfatal: Authentication failed for 'https://github.com/x/y'")
+    assert "no internet" in bs.friendly_git_error("fatal: unable to access 'https://github.com/': Could not resolve host: github.com")
+    assert bs.friendly_git_error("") == "unknown error"
 
 
 def test_update_without_git_or_checkout(world, monkeypatch, tmp_path):
