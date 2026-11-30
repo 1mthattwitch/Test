@@ -25,6 +25,14 @@ You only do steps 1-3 once. After that, double-click run.bat: it checks GitHub f
 
 4. (Optional) Desktop icon: double-click  Create-Shortcut.bat
 
+USING THE POSE MODEL
+--------------------
+Drop a reference photo and the 3D mannequin shows the pose we read from it. Drag its head to turn/nod it (Shift = tilt),
+drag the body to turn it, drag the blue dot to move the eyes. The results re-rank as you pose it. Hover a result to see
+that photo's pose as an orange outline on your model. If a photo's pose is read wrongly, press "Fix pose" on its card,
+pose the model to what is really happening and save; it is remembered.
+After an update, photos are re-analysed automatically the next time you press "Index folders".
+
 USING YOUR L: DRIVE MODELS
 --------------------------
 In the app, under "4. Local AI", click "Scan drives". It looks through your drives for:

@@ -4,7 +4,7 @@ import os
 import sqlite3
 import threading
 
-from ..analysis.features import PhotoFeatures
+from ..analysis.features import ANALYSIS_VERSION, PhotoFeatures
 from ..paths import DATA
 
 
@@ -15,6 +15,7 @@ class Store:
         self.db.executescript(
             """CREATE TABLE IF NOT EXISTS images(
                  path TEXT PRIMARY KEY, mtime REAL, size INTEGER, features TEXT, caption TEXT);
+               CREATE TABLE IF NOT EXISTS overrides(path TEXT PRIMARY KEY, pose TEXT);
                CREATE TABLE IF NOT EXISTS captions(
                  path TEXT, model TEXT, text TEXT, PRIMARY KEY(path, model));"""
         )
@@ -27,7 +28,7 @@ class Store:
         return None
 
     def put(self, path, mtime, size, feats: PhotoFeatures | None):
-        blob = json.dumps(feats.to_dict()) if feats else json.dumps({"width": 0, "height": 0, "faces": [], "body": None})
+        blob = json.dumps(feats.to_dict()) if feats else json.dumps({"width": 0, "height": 0, "faces": [], "body": None, "version": ANALYSIS_VERSION})
         with self.lock:
             self.db.execute("REPLACE INTO images(path,mtime,size,features) VALUES(?,?,?,?)", (path, mtime, size, blob))
             self.db.commit()
@@ -42,8 +43,9 @@ class Store:
             rows = self.db.execute(
                 "SELECT path,features FROM images WHERE path >= ? AND path < ?", (prefix, hi)).fetchall()
         for p, f in rows:
-            if f:
-                yield p, PhotoFeatures.from_dict(json.loads(f))
+            feats = PhotoFeatures.from_dict(json.loads(f)) if f else None
+            if feats is not None:   # None = analysed by an older estimator; counts as "not indexed"
+                yield p, feats
 
     def get_caption(self, path, model):
         with self.lock:
@@ -53,4 +55,19 @@ class Store:
     def put_caption(self, path, model, text):
         with self.lock:
             self.db.execute("REPLACE INTO captions VALUES(?,?,?)", (path, model, text))
+            self.db.commit()
+
+    def get_override(self, path):
+        with self.lock:
+            r = self.db.execute("SELECT pose FROM overrides WHERE path=?", (path,)).fetchone()
+        return json.loads(r[0]) if r else None
+
+    def set_override(self, path, pose):
+        with self.lock:
+            self.db.execute("REPLACE INTO overrides VALUES(?,?)", (path, json.dumps(pose)))
+            self.db.commit()
+
+    def clear_override(self, path):
+        with self.lock:
+            self.db.execute("DELETE FROM overrides WHERE path=?", (path,))
             self.db.commit()

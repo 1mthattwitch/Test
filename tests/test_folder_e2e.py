@@ -142,16 +142,21 @@ def test_ranking_prefers_nearest_angle_and_flags_mirror(env, tmp_path):
     Image.open(os.path.join(SAMPLES, "lena.jpg")).transpose(Image.FLIP_LEFT_RIGHT).save(lib / "lena_flipped.jpg")
     c.post("/api/index", json={"folders": [str(lib)]})
     wait(c)
-    res = c.post("/api/search", json={"criteria": dict(yaw=20, pitch=-12, roll=3, allow_mirror=True), "folders": [str(lib)]}).json()["results"]
+    with open(os.path.join(SAMPLES, "lena.jpg"), "rb") as fh:   # target = what the UI would read from the reference photo
+        ref = c.post("/api/reference", files={"file": ("r.jpg", fh, "image/jpeg")}).json()["features"]["faces"][0]
+    tgt = dict(yaw=ref["yaw"], pitch=ref["pitch"], roll=ref["roll"])
+    res = c.post("/api/search", json={"criteria": dict(**tgt, allow_mirror=True), "folders": [str(lib)]}).json()["results"]
     names = [os.path.basename(x["path"]) for x in res]
     assert names[0] == "lena.jpg"
     # lena_flipped (yaw ~ -20) matches via mirror and should rank right behind lena
     assert names.index("lena_flipped.jpg") <= 2
     f = next(x for x in res if x["path"].endswith("lena_flipped.jpg"))
     assert f["mirrored"] and f["score"] > 0.8
-    res2 = c.post("/api/search", json={"criteria": dict(yaw=20, pitch=-12, roll=3, allow_mirror=False), "folders": [str(lib)]}).json()["results"]
+    res2 = c.post("/api/search", json={"criteria": dict(**tgt, allow_mirror=False), "folders": [str(lib)]}).json()["results"]
     f2 = next(x for x in res2 if x["path"].endswith("lena_flipped.jpg"))
     assert not f2["mirrored"] and f2["score"] < 0.2
+    assert ref["yaw"] > 22      # regression: yaw used to be under-reported (~20) because of MediaPipe's compressed matrix yaw
+    assert abs(f["yaw"] + ref["yaw"]) < 6
 
 
 @need

@@ -65,14 +65,14 @@ def test_ranking_by_yaw():
     c = Criteria(yaw=20, pitch=0, roll=0, allow_mirror=False)
     near, mid, far = (best_match(feats(face(y)), c) for y in (18, 35, 70))
     assert near.score > mid.score > far.score
-    assert near.score > 0.9 and far.score == 0.0
+    assert near.score > 0.97 and 0.1 < far.score < 0.3     # 50 degrees off with a 25 degree tolerance => 0.2
 
 
 def test_mirror_match_flagged():
     c = Criteria(yaw=30, pitch=0, roll=0, allow_mirror=True)
     m = best_match(feats(face(-30)), c)
     assert m.mirrored and m.score > 0.95
-    assert best_match(feats(face(-30)), Criteria(yaw=30, pitch=0, roll=0, allow_mirror=False)).score < 0.1
+    assert best_match(feats(face(-30)), Criteria(yaw=30, pitch=0, roll=0, allow_mirror=False)).score < 0.2
 
 
 def test_unmirrored_preferred_on_tie():

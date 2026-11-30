@@ -54,6 +54,39 @@ def allow(path: str) -> str:
     return p
 
 
+POSE_KEYS = ("yaw", "pitch", "roll", "gaze_yaw", "gaze_pitch", "body_yaw", "body_roll")
+
+
+def with_override(path, ft):
+    """Apply a pose the user corrected by hand (first/largest face + body). Returns (features, was_overridden)."""
+    ov = store.get_override(path)
+    if not ov or not ft.faces:
+        return ft, False
+    import copy
+    ft = copy.deepcopy(ft)
+    f = ft.faces[0]
+    for k in ("yaw", "pitch", "roll", "gaze_yaw", "gaze_pitch"):
+        if ov.get(k) is not None:
+            setattr(f, k, float(ov[k]))
+    f.approx, f.reliability = False, 1.0
+    if ov.get("body_yaw") is not None or ov.get("body_roll") is not None:
+        from .analysis.features import Body
+        b = ft.body or Body(0.0, 0.0, 1.0)
+        ft.body = Body(float(ov.get("body_yaw", b.yaw)), float(ov.get("body_roll", b.roll)), 1.0)
+    return ft, True
+
+
+def result_row(path, ft, m, origin=""):
+    face = ft.faces[m.face_index]
+    x, y, w, h = face.bbox
+    return {"path": path, "origin": origin, "score": m.score, "geo_score": m.score, "mirrored": m.mirrored,
+            "detail": m.detail, "width": ft.width, "height": ft.height, "face_px": face.face_px,
+            "approx": face.approx, "reliability": face.reliability, "bbox": [x, y, w, h],
+            "yaw": face.yaw, "pitch": face.pitch, "roll": face.roll,
+            "gaze_yaw": face.gaze_yaw, "gaze_pitch": face.gaze_pitch,
+            "body_yaw": ft.body.yaw if ft.body else None, "body_roll": ft.body.roll if ft.body else None}
+
+
 class FolderReq(BaseModel):
     folders: list[str]
 
@@ -154,12 +187,12 @@ def search(req: SearchReq):
 
     results = []
     for path, ft, origin in pool:
+        ft, manual = with_override(path, ft)
         m = best_match(ft, c)
         if m and m.score >= req.min_score:
-            face = ft.faces[m.face_index]
-            results.append({"path": path, "origin": origin, "score": m.score, "geo_score": m.score, "mirrored": m.mirrored,
-                            "detail": m.detail, "width": ft.width, "height": ft.height, "face_px": face.face_px,
-                            "approx": face.approx, "yaw": face.yaw, "pitch": face.pitch, "roll": face.roll, "gaze_yaw": face.gaze_yaw})
+            row = result_row(path, ft, m, origin)
+            row["manual"] = manual
+            results.append(row)
     results.sort(key=lambda r: -r["score"])
 
     if req.same_person and reference:
@@ -192,6 +225,51 @@ def search(req: SearchReq):
                     r["score"] = blend(r["geo_score"], j["match_score"], float(v.get("weight", 0.5)))
             results.sort(key=lambda r: -r["score"])
     return {"results": results[: req.limit], "notes": notes, "searched": len(pool)}
+
+
+class RescoreReq(BaseModel):
+    criteria: dict
+    paths: list[str]
+
+
+@app.post("/api/rescore")
+def rescore(req: RescoreReq):
+    """Re-rank already-analysed photos for a new target pose (no re-analysis, no web access): powers live posing."""
+    c = Criteria(**req.criteria)
+    out = []
+    for p in req.paths:
+        path = allow(p)
+        ft = analyze_file(path, store)
+        if not ft:
+            continue
+        ft, manual = with_override(path, ft)
+        m = best_match(ft, c)
+        if m:
+            row = result_row(p, ft, m)
+            row["manual"] = manual
+            out.append(row)
+    out.sort(key=lambda r: -r["score"])
+    return {"results": out}
+
+
+class OverrideReq(BaseModel):
+    path: str
+    pose: dict
+
+
+@app.post("/api/override")
+def set_override(req: OverrideReq):
+    """Remember a hand-corrected pose for one photo (e.g. 'it is actually looking more to the left')."""
+    path = allow(req.path)
+    pose = {k: float(v) for k, v in req.pose.items() if k in POSE_KEYS and v is not None}
+    store.set_override(path, pose)
+    return {"ok": True, "pose": pose}
+
+
+@app.delete("/api/override")
+def clear_override(path: str):
+    store.clear_override(allow(path))
+    return {"ok": True}
 
 
 @app.get("/api/image")

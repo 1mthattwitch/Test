@@ -101,3 +101,63 @@ def test_missing_llama_server_is_explained(client, monkeypatch):
     monkeypatch.setitem(appmod.cfg["models"], "llama_server", "")
     r = client.post("/api/vlm/prepare", json={"vlm": {"source": "gguf", "gguf": "m.gguf"}}).json()
     assert not r["ok"] and "llama-server" in r["note"]
+
+
+def _seed(client, tmp_path, yaws):
+    folder = tmp_path / "pics"; folder.mkdir(exist_ok=True)
+    st = appmod.store; paths = []
+    for i, yaw in enumerate(yaws):
+        p = folder / f"{i}.jpg"; Image.new("RGB", (400, 400)).save(p)
+        s = p.stat(); path = str(p.resolve())
+        st.put(path, s.st_mtime, s.st_size, PhotoFeatures(400, 400, [Face(yaw, 0, 5, yaw, 0, [100, 100, 200, 200], 200, 50)]))
+        paths.append(path)
+    appmod.allowed_roots.add(str(folder.resolve()))
+    return paths
+
+
+def test_rescore_reranks_without_reanalysis_and_reports_deltas(client, tmp_path):
+    a, b, c = _seed(client, tmp_path, [0, 20, 40])
+    crit = dict(yaw=40, pitch=0, roll=0, allow_mirror=False)
+    r = client.post("/api/rescore", json={"criteria": crit, "paths": [a, b, c]}).json()["results"]
+    assert [x["path"] for x in r] == [c, b, a]
+    assert r[0]["detail"]["dyaw"] == 0 and r[2]["detail"]["dyaw"] == -40
+    assert r[0]["detail"]["rotate"] == -5          # photo is tilted +5 clockwise; target 0 => rotate 5 counter-clockwise
+    assert r[2]["score"] > 0                        # smooth score: far-off photos still sort, never a hard 0
+    r2 = client.post("/api/rescore", json={"criteria": {**crit, "yaw": 0}, "paths": [a, b, c]}).json()["results"]
+    assert [x["path"] for x in r2] == [a, b, c]
+    assert client.post("/api/rescore", json={"criteria": crit, "paths": ["/etc/passwd"]}).status_code == 403
+
+
+def test_tilt_only_counts_when_enabled(client, tmp_path):
+    a, = _seed(client, tmp_path, [0])
+    base = dict(yaw=0, pitch=0, roll=-30, allow_mirror=False)
+    off = client.post("/api/rescore", json={"criteria": base, "paths": [a]}).json()["results"][0]
+    on = client.post("/api/rescore", json={"criteria": {**base, "use_roll": True}, "paths": [a]}).json()["results"][0]
+    assert off["score"] > 0.99 and on["score"] < 0.6
+
+
+def test_manual_override_wins_and_can_be_cleared(client, tmp_path):
+    a, b = _seed(client, tmp_path, [0, 40])
+    crit = dict(yaw=0, pitch=0, roll=5, allow_mirror=False)
+    assert client.post("/api/rescore", json={"criteria": crit, "paths": [a, b]}).json()["results"][0]["path"] == a
+    assert client.post("/api/override", json={"path": b, "pose": {"yaw": 1, "pitch": 0, "roll": 5, "bogus": 9}}).json()["pose"] == {"yaw": 1.0, "pitch": 0.0, "roll": 5.0}
+    r = client.post("/api/rescore", json={"criteria": crit, "paths": [a, b]}).json()["results"]
+    top = next(x for x in r if x["path"] == b)
+    assert top["manual"] and top["yaw"] == 1.0 and top["score"] > 0.99
+    assert client.delete("/api/override", params={"path": b}).status_code == 200
+    again = next(x for x in client.post("/api/rescore", json={"criteria": crit, "paths": [a, b]}).json()["results"] if x["path"] == b)
+    assert not again["manual"] and again["yaw"] == 40
+    assert client.post("/api/override", json={"path": "/etc/passwd", "pose": {"yaw": 1}}).status_code == 403
+
+
+def test_stale_cache_versions_are_reanalysed(tmp_path):
+    from posefinder.analysis.features import PhotoFeatures
+    st = Store(tmp_path / "v.sqlite")
+    f = tmp_path / "x.jpg"; Image.new("RGB", (9, 9)).save(f)
+    s = f.stat()
+    st.put(str(f), s.st_mtime, s.st_size, PhotoFeatures(9, 9, [Face(1, 2, 3, 1, 2, [0, 0, 5, 5], 5, 1)]))
+    assert st.get(str(f), s.st_mtime, s.st_size) is not None
+    with st.lock:      # simulate a row written by an older estimator
+        st.db.execute("UPDATE images SET features=? WHERE path=?", (json.dumps({"width": 9, "height": 9, "faces": [], "body": None, "version": 1}), str(f)))
+        st.db.commit()
+    assert st.get(str(f), s.st_mtime, s.st_size) is None and list(st.under(str(tmp_path))) == []

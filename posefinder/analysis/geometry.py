@@ -2,6 +2,7 @@
 
 Convention: yaw > 0 means the subject turns toward the image's right,
 pitch > 0 means looking up, roll > 0 means head tilted clockwise on screen.
+Body: body_yaw > 0 = torso turned toward image right, body_roll > 0 = clockwise shoulder tilt (image-right shoulder lower).
 Mirroring an image negates yaw and roll (pitch is unchanged).
 """
 import math
@@ -57,3 +58,24 @@ def coarse_yaw_from_pose(nose, ear_l, ear_r, min_vis: float = 0.5):
     # one ear visible: head is near profile; nose sits on the far side of the ear from the back of the head
     ex = vis[0][0]
     return 80.0 if nx > ex else -80.0
+
+
+NOSE_FORWARD_RATIO = 0.38  # nose tip protrusion / outer-eye-corner span; anthropometric range 0.30-0.45
+
+
+def yaw_from_landmarks(nose, eye_a, eye_b, ratio: float = NOSE_FORWARD_RATIO) -> float:
+    """Head yaw (degrees, + = turned toward image right) from three 2D landmarks, independent of any depth estimate.
+
+    For a head turned by theta the nose tip shifts sideways by L*sin(theta) while the eye-corner span shrinks to
+    W*cos(theta), so  n = (nose offset from the eye midpoint) / (eye span) = (L/W) * tan(theta).
+    `eye_a` -> `eye_b` must point toward image right for an upright face (MediaPipe 33 -> 263). Because the offset is
+    projected on the eye axis, in-plane head tilt does not affect it.  MediaPipe's own transformation matrix
+    under-reports yaw on turned faces (about 2x on our test photos), which is why this is used instead.
+    """
+    ax_x, ax_y = eye_b[0] - eye_a[0], eye_b[1] - eye_a[1]
+    span = math.hypot(ax_x, ax_y)
+    if span < 1e-6:
+        return 0.0
+    mid = ((eye_a[0] + eye_b[0]) / 2, (eye_a[1] + eye_b[1]) / 2)
+    n = ((nose[0] - mid[0]) * ax_x + (nose[1] - mid[1]) * ax_y) / (span * span)
+    return math.degrees(math.atan(n / ratio))

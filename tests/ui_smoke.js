@@ -13,7 +13,7 @@ const fail = (m) => { console.error('FAIL:', m); process.exitCode = 1; };
   p.on('dialog', async (d) => { errors.push('dialog: ' + d.message()); await d.dismiss(); });
   await p.goto('http://127.0.0.1:8765');
   await p.setInputFiles('#file', ref);
-  await p.waitForFunction(() => /^Read:/.test(document.getElementById('refmsg').textContent), null, { timeout: 30000 }).catch(() => fail('reference not analysed: ' + errors));
+  await p.waitForFunction(() => /^We read/.test(document.getElementById('refmsg').textContent), null, { timeout: 30000 }).catch(() => fail('reference not analysed: ' + errors));
   const yaw = await p.inputValue('#yaw');
   console.log('reference yaw slider =', yaw, '|', await p.textContent('#refmsg'));
   await p.fill('#folder', '"' + folder + '"'); await p.click('#addfolder');

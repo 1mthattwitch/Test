@@ -7,7 +7,7 @@ import numpy as np
 
 from . import models
 from .features import Body, Face, PhotoFeatures
-from .geometry import coarse_yaw_from_pose, euler_from_matrix
+from .geometry import coarse_yaw_from_pose, euler_from_matrix, yaw_from_landmarks
 
 MAX_SIDE = 1280
 
@@ -79,15 +79,15 @@ class Detector:
 
         body = None
         if pres.pose_landmarks and pres.pose_world_landmarks:
-            l, r = pres.pose_landmarks[0][11], pres.pose_landmarks[0][12]
-            wl, wr = pres.pose_world_landmarks[0][11], pres.pose_world_landmarks[0][12]
-            vis = min(l.visibility, r.visibility)
-            # Person's left shoulder (11) appears on image right when facing camera.
-            dx, dz = wl.x - wr.x, wl.z - wr.z
-            byaw = -math.degrees(math.atan2(dz, abs(dx) + 1e-6)) if dx != 0 else 0.0
-            broll = math.degrees(math.atan2(-(l.y - r.y) * h, (l.x - r.x) * w))
-            if (l.x - r.x) < 0:  # subject facing away / swapped
-                broll = math.degrees(math.atan2((l.y - r.y) * h, -(l.x - r.x) * w))
+            lm, wm = pres.pose_landmarks[0], pres.pose_world_landmarks[0]
+            # a = shoulder on the image-left, b = shoulder on the image-right (landmark ids swap when the back is to camera)
+            ia, ib = (11, 12) if lm[11].x <= lm[12].x else (12, 11)
+            la, lb, wa, wb = lm[ia], lm[ib], wm[ia], wm[ib]
+            vis = min(la.visibility, lb.visibility)
+            # Torso turned toward image right <=> the image-right shoulder is farther from the camera (larger z).
+            byaw = math.degrees(math.atan2(wb.z - wa.z, abs(wb.x - wa.x) + 1e-6))
+            # Clockwise tilt on screen (image-right shoulder lower) is positive, like head roll.
+            broll = math.degrees(math.atan2((lb.y - la.y) * h, (lb.x - la.x) * w + 1e-6))
             body = Body(yaw=byaw, roll=broll, visible=float(vis))
         return PhotoFeatures(width=w0, height=h0, faces=faces, body=body)
 
@@ -99,7 +99,9 @@ class Detector:
         faces = []
         for i, lm in enumerate(fres.face_landmarks):
             pts = np.array([[p.x * w, p.y * h, p.z * w] for p in lm])
-            yaw, pitch, roll = euler_from_matrix(fres.facial_transformation_matrixes[i])
+            yaw_m, pitch, roll = euler_from_matrix(fres.facial_transformation_matrixes[i])
+            # MediaPipe's matrix under-reports yaw on turned faces; use the depth-free landmark geometry instead.
+            yaw = yaw_from_landmarks(pts[1][:2], pts[33][:2], pts[263][:2])
             gh, gv = self._eye_offset(pts)
             x0, y0 = pts[:, 0].min(), pts[:, 1].min()
             x1, y1 = pts[:, 0].max(), pts[:, 1].max()
@@ -107,13 +109,14 @@ class Detector:
             blur = float(cv2.Laplacian(crop, cv2.CV_64F).var()) if crop.size else 0.0
             faces.append(
                 Face(
-                    yaw=yaw, pitch=pitch, roll=roll,
+                    yaw=yaw, pitch=pitch, roll=roll, yaw_matrix=yaw_m,
                     # gaze = where the eyes point relative to the camera = head turn + eye-in-socket
                     gaze_yaw=yaw + gh * GAZE_H_DEG,
                     gaze_pitch=pitch + gv * GAZE_V_DEG,
                     bbox=[(x0 + ox) / scale, (y0 + oy) / scale, (x1 - x0) / scale, (y1 - y0) / scale],
                     face_px=int((x1 - x0) / scale),
                     blur=blur,
+                    reliability=reliability(int((x1 - x0) / scale)),
                 )
             )
         return faces
@@ -131,7 +134,7 @@ class Detector:
         size = max(max(xs) - min(xs), 0.1 * w * 0.5)
         return Face(yaw=yaw, pitch=0.0, roll=0.0, gaze_yaw=yaw, gaze_pitch=0.0,
                     bbox=[(min(xs) - size / 2) / scale, (min(ys) - size / 2) / scale, size * 2 / scale, size * 2 / scale],
-                    face_px=int(size * 2 / scale), blur=0.0, approx=True)
+                    face_px=int(size * 2 / scale), blur=0.0, approx=True, reliability=0.3)
 
     def _tiled_faces(self, small, scale):
         """Fallback for group/wide shots where the full-frame pass finds nothing: scan overlapping tiles."""
@@ -172,6 +175,11 @@ class Detector:
             vs.append(float((lid_mid_y - pts[iris][1]) / max(half_h, half_w * 0.35)))
         return float(np.clip(np.mean(hs), -1, 1)), float(np.clip(np.mean(vs), -1, 1))
 
+
+
+def reliability(face_px: int) -> float:
+    """Angles from small faces are noisy: 1.0 at >=200 px wide, falling to 0.3 at <=60 px."""
+    return float(min(1.0, max(0.3, (face_px - 60) / 140 * 0.7 + 0.3)))
 
 
 def _iou(a, b):
